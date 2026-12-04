@@ -72,7 +72,13 @@ pub struct Border {
     pub mounts: bool,
     pub mount_size: f32,
     pub mount_color: [u8; 3],
+    /// Which sides get the border: top, right, bottom, left (not used by
+    /// the Polaroid frame).
+    pub sides: [bool; 4],
 }
+
+/// Names of the sides, in the order of `Border::sides`.
+pub const SIDES: [&str; 4] = ["Top", "Right", "Bottom", "Left"];
 
 pub const DEFAULT_MOUNT_SIZE: f32 = 0.1;
 pub const DEFAULT_MOUNT_COLOR: [u8; 3] = [28, 28, 30];
@@ -92,6 +98,7 @@ impl Default for Border {
             mounts: false,
             mount_size: DEFAULT_MOUNT_SIZE,
             mount_color: DEFAULT_MOUNT_COLOR,
+            sides: [true; 4],
         }
     }
 }
@@ -132,23 +139,37 @@ impl Border {
         if self.fit == BorderFit::Polaroid {
             return [w + 2.0 * b, h + b * (1.0 + self.polaroid_bottom(w, h)), b, b];
         }
-        let (mut ow, mut oh) = match self.fit {
+        // Border on each side (top, right, bottom, left); sides switched off get none.
+        let (across, down) = match self.fit {
             BorderFit::KeepShape => {
-                let s = 1.0 + 2.0 * b / w.min(h);
-                (w * s, h * s)
+                let s = 2.0 * b / w.min(h);
+                (w * s / 2.0, h * s / 2.0)
             }
-            _ => (w + 2.0 * b, h + 2.0 * b),
+            _ => (b, b),
         };
+        let on = |i: usize, v: f32| if self.sides[i] { v } else { 0.0 };
+        let mut m = [on(0, down), on(1, across), on(2, down), on(3, across)];
         if let BorderFit::Ratio(a) = self.fit {
             if let Some(r) = a.ratio(w as u32, h as u32) {
+                let (ow, oh) = (w + m[1] + m[3], h + m[0] + m[2]);
+                // Padding to reach the ratio goes to the sides that are on
+                // (to both when neither is: the ratio comes first).
+                let spread = |m: &mut [f32; 4], a: usize, b: usize, extra: f32| match (self.sides[a], self.sides[b]) {
+                    (true, false) => m[a] += extra,
+                    (false, true) => m[b] += extra,
+                    _ => {
+                        m[a] += extra / 2.0;
+                        m[b] += extra / 2.0;
+                    }
+                };
                 if ow / oh < r {
-                    ow = oh * r;
+                    spread(&mut m, 3, 1, oh * r - ow);
                 } else {
-                    oh = ow / r;
+                    spread(&mut m, 0, 2, ow / r - oh);
                 }
             }
         }
-        [ow, oh, (ow - w) / 2.0, (oh - h) / 2.0]
+        [w + m[1] + m[3], h + m[0] + m[2], m[3], m[0]]
     }
 
     pub fn apply(&self, img: &RgbaImage) -> RgbaImage {
@@ -246,6 +267,27 @@ mod tests {
         let out = m.apply(&photo);
         assert_eq!(out.get_pixel(11, 11).0[..3], [200, 0, 0]);
         assert_eq!(out.get_pixel(110, 60)[0], 0);
+    }
+
+    #[test]
+    fn sides_can_be_switched_off() {
+        // Top and bottom only.
+        let b = Border { enabled: true, size: 0.1, sides: [true, false, true, false], ..Border::default() };
+        assert_eq!(b.layout(200.0, 100.0), [200.0, 120.0, 0.0, 10.0]);
+        let out = b.apply(&RgbaImage::new(200, 100));
+        assert_eq!(out.dimensions(), (200, 120));
+        assert_eq!(out.get_pixel(0, 5)[0], 255);
+        assert_eq!(out.get_pixel(0, 60)[0], 0);
+        // Left only.
+        let l = Border { sides: [false, false, false, true], ..b };
+        assert_eq!(l.layout(200.0, 100.0), [210.0, 100.0, 10.0, 0.0]);
+        // A ratio pads only the sides that are on.
+        let r = Border { fit: BorderFit::Ratio(Aspect::Square), sides: [true, true, true, false], ..b };
+        let [w, h, ox, oy] = r.layout(200.0, 100.0);
+        assert!((w - h).abs() < 1e-3 && ox == 0.0 && oy > 10.0, "{w} {h} {ox} {oy}");
+        // The Polaroid frame keeps all its sides.
+        let p = Border { sides: [false; 4], ..Border::polaroid() };
+        assert_eq!(p.layout(400.0, 400.0), Border::polaroid().layout(400.0, 400.0));
     }
 
     #[test]

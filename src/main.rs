@@ -8,6 +8,7 @@ mod automask;
 mod batch_export;
 mod border;
 mod canvas;
+mod carousel;
 mod caption;
 mod colour;
 mod composition;
@@ -56,11 +57,13 @@ mod scene;
 mod scope;
 mod settings;
 mod sky;
+mod slideshow;
 #[cfg(test)]
 mod sky_refs;
 mod stabilize;
 mod slider;
 mod still_export;
+mod temp_files;
 mod straighten;
 mod theme;
 mod video;
@@ -89,6 +92,8 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
+    // Temporary files left by an earlier run that stopped in the middle.
+    std::thread::spawn(temp_files::sweep);
     let screenshot = parse_screenshot_arg();
     let open = parse_open_args();
 

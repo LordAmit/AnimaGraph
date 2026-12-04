@@ -52,7 +52,12 @@ pub fn size_picker(app: &mut StudioApp, ui: &mut egui::Ui) {
             Some(o) if app.export_format.is_video() && app.video_whole => o.size,
             _ => sc.full.dimensions(),
         };
-        let natural = natural_size(source, sc.crop, &app.border);
+        // A slideshow GIF takes the size of its first photo.
+        let first = app.saves_slideshow().then(|| app.slideshow_ids()).flatten().and_then(|ids| app.scene_and_edits(ids[0]));
+        let natural = match first {
+            Some((s, e)) => natural_size(s.full.dimensions(), s.crop, &e.border),
+            None => natural_size(source, sc.crop, &app.border),
+        };
         let (w, h) = app.export_size.output(natural);
         note(ui, format!("Saves {w} × {h} px, crop and border included"));
         if app.export_size.too_big(natural) {
@@ -79,7 +84,7 @@ pub fn save_all(app: &mut StudioApp, ui: &mut egui::Ui) {
         return;
     }
     let n = app.photo_ids().len();
-    if n == 0 {
+    if n < 2 {
         return;
     }
     let still = app.export_format.is_still();
@@ -103,7 +108,7 @@ pub fn save_all(app: &mut StudioApp, ui: &mut egui::Ui) {
 
 /// How many photos Export saves together, when photos are selected in Files.
 pub fn selected_to_save(app: &StudioApp) -> Option<usize> {
-    if !app.export_format.is_still() {
+    if !app.export_format.is_still() || app.carousel_on {
         return None;
     }
     app.selected_photo_ids().map(|ids| ids.len())
@@ -115,6 +120,16 @@ pub fn export_hint(app: &StudioApp, several: Option<usize>) -> String {
         return "Saves the layout, at the format and size chosen in the layout settings".into();
     }
     let (format, size) = (app.export_format.label(), app.export_size.label());
+    if app.saves_carousel() {
+        let (w, h) = app.carousel.slide.size();
+        return format!(
+            "Saves the open photo as {} {format} slides of up to {w} × {h} px, numbered from the left",
+            app.carousel.slides
+        );
+    }
+    if app.saves_slideshow() {
+        return format!("Saves a GIF of the selected photos, each shown for {} s, at {size}", crate::slider::text(app.slide_seconds as f64));
+    }
     match several {
         Some(n) => format!(
             "Saves {} (the open one and those selected in Files) into a folder you choose, each with its own \
@@ -156,4 +171,85 @@ pub fn video_choice(app: &mut StudioApp, ui: &mut egui::Ui) {
 
 fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(12.0).color(theme::TEXT_DIM));
+}
+
+/// With GIF chosen: a slideshow of the selected photos, or the selected loop.
+pub fn slideshow_choice(app: &mut StudioApp, ui: &mut egui::Ui) {
+    if app.export_format != crate::export::Format::Gif {
+        return;
+    }
+    let Some(ids) = app.slideshow_ids() else {
+        note(ui, "To make a GIF of photos, select them in Files (Cmd/Ctrl-click or Shift-click).");
+        return;
+    };
+    let n = ids.len();
+    ui.horizontal(|ui| {
+        ui.label("Save");
+        ui.selectable_value(&mut app.slideshow, true, format!("Slideshow of {n} photos")).on_hover_text(
+            "The open photo and the photos selected in Files, in Files order, each with its own edits",
+        );
+        ui.selectable_value(&mut app.slideshow, false, "Loop").on_hover_text("The loop selected in Results");
+    });
+    if !app.slideshow {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Show each photo for");
+        let (lo, hi) = (*crate::slideshow::SECONDS.start(), *crate::slideshow::SECONDS.end());
+        ui.add(
+            egui::DragValue::new(&mut app.slide_seconds)
+                .range(lo..=hi)
+                .speed(0.01)
+                .suffix(" s")
+                .custom_formatter(|v, _| crate::slider::text(v))
+                .custom_parser(|t| t.trim_end_matches('s').trim().replace(',', ".").parse().ok()),
+        )
+        .on_hover_text("Click to type a time such as 0.1, or drag");
+    });
+    let total = app.slide_seconds * n as f32;
+    note(ui, &format!("{n} photos, {} s in all, repeating. A photo of another shape is fitted on black.", crate::slider::text(total as f64)));
+}
+
+/// Instagram carousel: the open photo cut into slides that join up.
+pub fn carousel(app: &mut StudioApp, ui: &mut egui::Ui) {
+    use crate::carousel::{SLIDES, Slide};
+    if !app.export_format.is_still() || app.scene.is_none() {
+        return;
+    }
+    ui.checkbox(&mut app.carousel_on, "Instagram carousel").on_hover_text(
+        "Cut the photo into slides that sit side by side: swiping through the post pans across the picture",
+    );
+    if !app.carousel_on {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Slides");
+        ui.add(egui::DragValue::new(&mut app.carousel.slides).range(SLIDES).speed(0.05))
+            .on_hover_text("How many pictures the photo is cut into");
+        ui.label("Shape");
+        for s in Slide::ALL {
+            let (w, h) = s.size();
+            ui.selectable_value(&mut app.carousel.slide, s, s.label()).on_hover_text(format!("{w} × {h} px each"));
+        }
+    });
+    let Some(sc) = &app.scene else { return };
+    let (w, h) = natural_size(sc.full.dimensions(), sc.crop, &app.border);
+    let [_, _, kw, kh] = app.carousel.kept(w, h);
+    let (sw, sh) = app.carousel.slide_size(w, h);
+    let mut text = format!("{} slides of {sw} × {sh} px.", app.carousel.slides);
+    // A pixel of rounding is not worth a note.
+    let pct = |cut: u32, of: u32| crate::slider::text(cut as f64 * 100.0 / of as f64);
+    if kw + 1 < w {
+        text.push_str(&format!(" {}% is cut from the sides.", pct(w - kw, w)));
+    } else if kh + 1 < h {
+        text.push_str(&format!(" {}% is cut from the top and bottom.", pct(h - kh, h)));
+    }
+    note(ui, &text);
+    if ui
+        .button("Crop to fit")
+        .on_hover_text("Set the crop so the photo, border included, fits the slides exactly; then move it to choose the part to keep")
+        .clicked()
+    {
+        app.crop_for_carousel();
+    }
 }

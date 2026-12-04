@@ -392,6 +392,13 @@ fn set_border(b: &mut Border, v: &Value) -> Result<(), String> {
     if let Some(c) = v.get("mount_color") {
         b.mount_color = parse_color(c)?;
     }
+    if let Some(s) = v.get("sides") {
+        for (i, name) in crate::border::SIDES.iter().enumerate() {
+            if let Some(on) = s.get(name.to_lowercase()).and_then(Value::as_bool) {
+                b.sides[i] = on;
+            }
+        }
+    }
     if let Some(x) = v.get("polaroid_bottom").and_then(Value::as_f64) {
         b.bottom = (x as f32).clamp(0.5, 8.0);
         b.target = None;
@@ -486,6 +493,7 @@ fn settings_json(scene: &Scene, edits: &Edits) -> Value {
                 "thickness_percent": r(b.size, 100.0), "color": hex(b.color),
                 "rounded_corners_percent": r(b.radius, 100.0), "corner_mounts": b.mounts,
                 "mount_size_percent": r(b.mount_size, 100.0), "mount_color": hex(b.mount_color),
+                "sides": {"top": b.sides[0], "right": b.sides[1], "bottom": b.sides[2], "left": b.sides[3]},
             },
             "caption": {
                 "enabled": c.enabled, "text": c.text, "font": c.font.name, "size_percent": r(c.size, 100.0),
@@ -692,7 +700,9 @@ fn base_tool_list() -> Value {
                 "enabled": {"type": "boolean"}, "style": {"type": "string", "description": "even, keep_shape, polaroid, or a ratio such as 4:5"},
                 "thickness_percent": num("0 to 25, of the photo's shorter side"), "color": color("Border colour"),
                 "rounded_corners_percent": num("0 to 25"), "corner_mounts": {"type": "boolean"}, "mount_size_percent": num("3 to 25"),
-                "mount_color": color("Mount colour"), "polaroid_bottom": num("Polaroid bottom strip, 0.5 to 8 times the sides")}},
+                "mount_color": color("Mount colour"), "polaroid_bottom": num("Polaroid bottom strip, 0.5 to 8 times the sides"),
+                "sides": {"type": "object", "description": "Which sides get the border (not the Polaroid frame), e.g. {\"left\": false, \"right\": false}",
+                    "properties": {"top": {"type": "boolean"}, "right": {"type": "boolean"}, "bottom": {"type": "boolean"}, "left": {"type": "boolean"}}}}},
             "caption": {"type": "object", "properties": {
                 "text": {"type": "string"}, "enabled": {"type": "boolean"}, "font": {"type": "string", "description": "Font name installed on this computer"},
                 "size_percent": num("2 to 25"), "margin_percent": num("0 to 40"), "opacity_percent": num("10 to 100"), "color": color("Text colour"),

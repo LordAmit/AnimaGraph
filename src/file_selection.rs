@@ -1,5 +1,5 @@
 //! Picking files in the Files panel: click, Cmd/Ctrl-click, Shift-click,
-//! Cmd/Ctrl+A and Shift+Up/Down. The file shown on the canvas is always the
+//! Cmd/Ctrl+A, Up/Down and Shift+Up/Down. The file shown on the canvas is always the
 //! one picked last; unpicking it shows the one picked before it.
 
 use std::collections::BTreeSet;
@@ -26,6 +26,8 @@ pub enum Pick {
     Toggle(usize),
     /// Shift-click: every file from the anchor to this one.
     Range(usize),
+    /// Up (-1) or Down (+1): only the previous or next file.
+    Move(i32),
     /// Shift+Up (-1) or Shift+Down (+1): grow or shrink the range from the anchor.
     Step(i32),
     All,
@@ -77,6 +79,13 @@ impl Picks {
                     self.show(k);
                 }
                 self.anchor = Some(from);
+            }
+            Pick::Move(dir) => {
+                let Some(at) = self.shown else { return };
+                let next = at as i64 + dir as i64;
+                if (0..files as i64).contains(&next) {
+                    self.apply(Pick::Click(next as usize), files);
+                }
             }
             Pick::Step(dir) => {
                 let Some(at) = self.shown else { return };
@@ -152,28 +161,31 @@ impl StudioApp {
         self.file_picks = p;
     }
 
-    /// Cmd/Ctrl+A and Shift+Up/Down, while the Files panel is shown and no
-    /// text is being typed.
+    /// Cmd/Ctrl+A, Up/Down and Shift+Up/Down, while the Files panel is shown
+    /// and no text is being typed. A slider being adjusted with the keys
+    /// keeps them (the settings panel is drawn first).
     pub fn file_keys(&mut self, ctx: &egui::Context) {
         if self.files.is_empty() || self.layout_open {
             return;
         }
-        let (all, up, down) = ctx.input(|i| {
-            let shift_only = i.modifiers.shift && !i.modifiers.command && !i.modifiers.alt;
-            (
-                i.modifiers.command && i.key_pressed(egui::Key::A),
-                shift_only && i.key_pressed(egui::Key::ArrowUp),
-                shift_only && i.key_pressed(egui::Key::ArrowDown),
-            )
+        use egui::{Key, Modifiers};
+        let (all, picks) = ctx.input_mut(|i| {
+            let mut picks = Vec::new();
+            for (key, dir) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
+                for _ in 0..i.count_and_consume_key(Modifiers::NONE, key) {
+                    picks.push(Pick::Move(dir));
+                }
+                for _ in 0..i.count_and_consume_key(Modifiers::SHIFT, key) {
+                    picks.push(Pick::Step(dir));
+                }
+            }
+            (i.modifiers.command && i.key_pressed(Key::A), picks)
         });
         if all {
             self.pick_files(ctx, Pick::All);
         }
-        if up {
-            self.pick_files(ctx, Pick::Step(-1));
-        }
-        if down {
-            self.pick_files(ctx, Pick::Step(1));
+        for p in picks {
+            self.pick_files(ctx, p);
         }
     }
 }
@@ -231,6 +243,22 @@ mod tests {
         p.apply(Pick::Step(-1), 6);
         p.apply(Pick::Step(-1), 6);
         assert_eq!(picks(&p), (Some(0), vec![0, 1, 2]));
+    }
+
+    #[test]
+    fn up_and_down_open_the_previous_or_next_file_alone() {
+        let mut p = start(2);
+        p.apply(Pick::Toggle(4), 6);
+        p.apply(Pick::Move(1), 6);
+        assert_eq!(picks(&p), (Some(5), vec![5]));
+        // Not past the last file.
+        p.apply(Pick::Move(1), 6);
+        assert_eq!(picks(&p), (Some(5), vec![5]));
+        p.apply(Pick::Move(-1), 6);
+        assert_eq!(picks(&p), (Some(4), vec![4]));
+        // Shift+Down from there starts a range at the file now shown.
+        p.apply(Pick::Step(1), 6);
+        assert_eq!(picks(&p), (Some(5), vec![4, 5]));
     }
 
     #[test]

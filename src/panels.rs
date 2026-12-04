@@ -880,13 +880,20 @@ fn export_card(app: &mut StudioApp, ui: &mut egui::Ui) {
             ui.label(egui::RichText::new(text).size(12.0).color(theme::TEXT_DIM));
         }
         crate::export_panel::video_choice(app, ui);
-        crate::export_panel::size_picker(app, ui);
+        crate::export_panel::slideshow_choice(app, ui);
+        crate::export_panel::carousel(app, ui);
+        // Carousel slides have Instagram's own size.
+        if !app.saves_carousel() {
+            crate::export_panel::size_picker(app, ui);
+        }
         let can = app.can_export();
         let still = app.export_format.is_still();
         let several = crate::export_panel::selected_to_save(app);
         let words = match several {
+            _ if app.saves_carousel() => format!("Save {} slides…", app.carousel.slides),
             Some(n) => format!("Save {}…", crate::batch_export::photos(n)),
             None if still => "Save image…".into(),
+            None if app.saves_slideshow() => "Save GIF…".into(),
             None if app.export_format.is_video() && app.video_whole && app.video_origin().is_some() => "Save edited video…".into(),
             None => "Save selected loop…".into(),
         };
@@ -894,7 +901,7 @@ fn export_card(app: &mut StudioApp, ui: &mut egui::Ui) {
             if ui
                 .add_enabled(can, egui::Button::new(words))
                 .on_hover_text(crate::export_panel::export_hint(app, several))
-                .on_disabled_hover_text(if still { "Open a photo first" } else { "Animate a loop first" })
+                .on_disabled_hover_text(if still { "Open a photo first" } else { "Animate a loop first, or select photos for a GIF" })
                 .clicked()
             {
                 app.start_export();
@@ -1809,6 +1816,24 @@ fn straighten_row(app: &mut StudioApp, ui: &mut egui::Ui) {
             app.set_angle(&ctx, 0.0, false);
         }
     });
+    // Fine steps: 0.1°, or 0.01° with Shift.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(egui::RichText::new("Fine").size(12.0).color(theme::TEXT_DIM));
+        let fine = ui.input(|i| i.modifiers.shift);
+        for (text, step) in [("−0.1°", -0.1f32), ("+0.1°", 0.1)] {
+            let b = egui::Button::new(egui::RichText::new(text).size(12.0)).min_size(Vec2::new(46.0, 24.0));
+            let clicked = ui
+                .add_enabled(!app.busy() && app.scene.is_some(), b)
+                .on_hover_text("Turn by 0.1° (with Shift: 0.01°). You can also type an angle such as 1.25 in the box above.")
+                .clicked();
+            if clicked {
+                let step = if fine { step / 10.0 } else { step };
+                let next = (((current + step) * 100.0).round() / 100.0).clamp(-45.0, 45.0);
+                app.set_angle(&ctx, next, false);
+            }
+        }
+    });
 }
 
 /// Crop and rotate share one card: rotate buttons on top, then crop.
@@ -1947,6 +1972,18 @@ pub fn border_card(app: &mut StudioApp, ui: &mut egui::Ui) {
                     .text("Thickness")
                     .percent()
             );
+            // Sides with a border (the Polaroid frame always has all four).
+            ui.add_enabled_ui(b.fit != crate::border::BorderFit::Polaroid, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label("Sides");
+                    for i in [0, 2, 3, 1] {
+                        let name = crate::border::SIDES[i];
+                        ui.toggle_value(&mut b.sides[i], egui::RichText::new(name).size(12.0))
+                            .on_hover_text(format!("Border on the {} side; click to switch it off or on", name.to_lowercase()));
+                    }
+                });
+            });
             ui.horizontal(|ui| {
                 ui.label("Color");
                 color_swatches(ui, &mut b.color, &app.palette);

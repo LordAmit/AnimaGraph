@@ -344,6 +344,13 @@ pub struct StudioApp {
     /// For a video file, MP4 / MOV saves the whole edited video (true) or
     /// the selected loop (false).
     pub video_whole: bool,
+    /// With GIF chosen and photos selected: save a slideshow of them (true)
+    /// or the selected loop (false), each photo shown `slide_seconds`.
+    pub slideshow: bool,
+    /// Cut the open photo into Instagram carousel slides when saving a still.
+    pub carousel_on: bool,
+    pub carousel: crate::carousel::Carousel,
+    pub slide_seconds: f32,
     pub last_export: Option<PathBuf>,
     pub status: String,
 
@@ -477,6 +484,10 @@ impl StudioApp {
             ffmpeg: crate::export::video_available(),
             video_repeats: 3,
             video_whole: true,
+            slideshow: true,
+            carousel_on: false,
+            carousel: Default::default(),
+            slide_seconds: 0.5,
             last_export: None,
             status: "Open a photo, or try the sample scene.".into(),
             screenshot,
@@ -1623,7 +1634,7 @@ impl StudioApp {
         }
         if self.export_format.is_still() {
             self.scene.is_some()
-        } else if self.saves_whole_video() {
+        } else if self.saves_whole_video() || self.saves_slideshow() {
             true
         } else {
             self.active_clip.is_some()
@@ -1663,11 +1674,19 @@ impl StudioApp {
     }
 
     pub fn start_export(&mut self) {
+        if self.saves_carousel() {
+            self.export_carousel();
+            return;
+        }
         if self.export_format.is_still() {
             match self.selected_photo_ids() {
                 Some(ids) => self.export_photos(ids),
                 None => self.export_still(),
             }
+            return;
+        }
+        if self.saves_slideshow() {
+            self.export_slideshow();
             return;
         }
         if self.saves_whole_video() {

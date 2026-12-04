@@ -201,6 +201,21 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
         painter.rect_filled(bg, CornerRadius::same(6), Color32::from_black_alpha(170));
         painter.galley(bg.center() - galley.size() / 2.0, galley, Color32::WHITE);
     }
+    // Instagram carousel: what is kept and where the slides are cut.
+    if app.saves_carousel() && !crop_tool && compare != Compare::Original {
+        let (rect, size) = if view_region == scene.crop {
+            (out_rect, (out_w, out_h))
+        } else {
+            let [_, _, w, h] = scene.crop.pixels(iw, ih);
+            let c = scene.crop;
+            let r = Rect::from_min_size(
+                full_rect.min + Vec2::new(c.x * full_rect.width(), c.y * full_rect.height()),
+                Vec2::new(c.w * full_rect.width(), c.h * full_rect.height()),
+            );
+            (r, (w as f32, h as f32))
+        };
+        crate::carousel::draw_guide(&painter, rect, size, &app.carousel);
+    }
     // Split view: the original on the left of the divider.
     if compare == Compare::Split {
         let x = img_rect.left() + app.split.clamp(0.0, 1.0) * img_rect.width();

@@ -161,7 +161,7 @@ fn file_row(app: &StudioApp, ui: &mut egui::Ui, i: usize, active: bool) -> (bool
         egui::DragAndDrop::set_payload(ui.ctx(), crate::layout_view::FileDrag(i));
     }
     let resp = resp.on_hover_text(
-        "Click to open. Cmd-click (Ctrl-click) to select several files, Shift-click or Shift+Up/Down for a \
+        "Click to open. Cmd-click (Ctrl-click) to select several files, Up/Down for the next or previous file, Shift-click or Shift+Up/Down for a \
          range, Cmd/Ctrl+A for all. The file picked last is shown; Apply copies its edits to the other \
          selected files, and Export saves them all.",
     );

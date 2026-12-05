@@ -134,7 +134,7 @@ pub enum TaskResult {
     Batch(crate::batch_export::Outcome),
     Video(Result<VideoSource, String>, String),
     /// A developed RAW photo.
-    Photo(Result<RgbaImage, String>, String),
+    Photo(Result<(RgbaImage, Option<Vec<u8>>), String>, String),
 }
 
 pub struct Task {
@@ -1199,7 +1199,26 @@ impl StudioApp {
                 },
             ));
         }
-        self.files.iter().filter_map(|f| f.scene.as_ref()).find(|s| s.id == id).map(|s| (s, s.edits.clone()))
+        self.files.iter().filter_map(|f| f.scene.as_ref()).find(|s| s.id == id).map(|s| {
+            let mut edits = s.edits.clone();
+            edits.caption.info.items = edits.caption.info.items_for(s.exif.as_ref());
+            (s, edits)
+        })
+    }
+
+    /// The camera information saved with a picture of `scene`, when the
+    /// Export settings keep it.
+    pub fn metadata_for(&self, scene: &Scene) -> Option<crate::exif_write::Metadata> {
+        let raw = scene.exif_raw.clone().filter(|_| self.prefs.keep_exif)?;
+        Some(crate::exif_write::Metadata { raw, location: self.prefs.keep_location })
+    }
+
+    /// Fill in the current file's camera information for its caption.
+    pub fn sync_exif_line(&mut self) {
+        let items = self.caption.info.items_for(self.scene.as_ref().and_then(|s| s.exif.as_ref()));
+        if self.caption.info.items != items {
+            self.caption.info.items = items;
+        }
     }
 
     /// Scene ids for a new layout: the current file and the selected ones,
@@ -1499,7 +1518,7 @@ impl StudioApp {
             let ctx2 = ctx.clone();
             let n2 = name.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(TaskResult::Photo(crate::raw::decode(&p), n2));
+                let _ = tx.send(TaskResult::Photo(crate::raw::decode_with_exif(&p), n2));
                 ctx2.request_repaint();
             });
             self.task = Some(Task { progress, rx, kind: TaskKind::Decode, label: format!("Developing {name}") });
@@ -1511,7 +1530,9 @@ impl StudioApp {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "Photo".into());
-                self.set_scene(ctx, Scene::new(name.clone(), img.to_rgba8()));
+                let mut scene = Scene::new(name.clone(), img.to_rgba8());
+                scene.set_exif(crate::exif::read_raw(path));
+                self.set_scene(ctx, scene);
                 self.status = format!(
                     "Loaded {name}. Paint the part that should move, or use Auto-detect."
                 );
@@ -1664,6 +1685,7 @@ impl StudioApp {
             size: self.export_size,
             format,
             target: path,
+            metadata: self.metadata_for(scene),
         };
         let progress = Arc::new(Progress::new());
         let (tx, rx) = channel();
@@ -1829,8 +1851,10 @@ impl StudioApp {
             (TaskResult::Batch(outcome), _) => self.batch_finished(outcome),
             (TaskResult::Saved(Err(e)), _) => self.status = format!("Saving failed: {e}"),
             (TaskResult::Video(Ok(v), name), _) => self.set_video(ctx, name, v),
-            (TaskResult::Photo(Ok(img), name), _) => {
-                self.set_scene(ctx, Scene::new(name.clone(), img));
+            (TaskResult::Photo(Ok((img, exif)), name), _) => {
+                let mut scene = Scene::new(name.clone(), img);
+                scene.set_exif(exif);
+                self.set_scene(ctx, scene);
                 self.status = format!("Loaded {name}. Paint the part that should move, or use Auto-detect.");
             }
             (TaskResult::Photo(Err(e), name), _) => {
@@ -2053,12 +2077,15 @@ impl StudioApp {
 
     /// Caption preview, drawn over the cropped part of the picture.
     fn refresh_caption_texture(&mut self, ctx: &egui::Context) {
+        self.sync_exif_line();
         let Some(scene) = &self.scene else {
             self.caption_tex = None;
             return;
         };
+        // Drawn larger than the editing copy, so small text stays sharp on screen.
         let [iw, ih] = scene.work_size();
-        let [_, _, w, h] = scene.crop.pixels(iw, ih);
+        let k = (1600.0 / iw.max(ih) as f32).max(1.0);
+        let [_, _, w, h] = scene.crop.pixels((iw as f32 * k) as u32, (ih as f32 * k) as u32);
         let key = format!("{}{:?}", self.caption.key(w, h), self.border);
         if key == self.caption_key {
             return;

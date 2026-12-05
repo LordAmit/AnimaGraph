@@ -35,6 +35,12 @@ pub fn is_raw(path: &Path) -> bool {
 
 /// Develop a RAW file into a picture, turned upright.
 pub fn decode(path: &Path) -> Result<RgbaImage, String> {
+    decode_with_exif(path).map(|(img, _)| img)
+}
+
+/// The picture and its camera information (macOS keeps it in the JPEG it
+/// develops the file into).
+pub fn decode_with_exif(path: &Path) -> Result<(RgbaImage, Option<Vec<u8>>), String> {
     #[cfg(target_os = "macos")]
     {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -63,8 +69,9 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
             });
         }
         let img = crate::app::open_upright(&tmp).map_err(|e| e.to_string());
+        let exif = crate::exif::read_raw(&tmp);
         let _ = std::fs::remove_file(&tmp);
-        Ok(img?.to_rgba8())
+        Ok((img?.to_rgba8(), exif))
     }
     #[cfg(not(target_os = "macos"))]
     {

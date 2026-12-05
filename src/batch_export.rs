@@ -137,6 +137,7 @@ impl StudioApp {
             size: self.export_size,
             format,
             target: folder.join(base),
+            metadata: self.metadata_for(scene),
         })
     }
 
@@ -182,6 +183,7 @@ mod tests {
             size: crate::export_size::ExportSize::ORIGINAL,
             format: Format::Png,
             target: folder.join(name),
+            metadata: None,
         }
     }
 

@@ -111,6 +111,9 @@ pub struct Scene {
     pub angle: f32,
     /// Quarter turns to the right since the file was opened (0 to 3).
     pub quarter_turns: u8,
+    /// Camera information saved in the photo, read, and as stored.
+    pub exif: Option<crate::exif::Exif>,
+    pub exif_raw: Option<std::sync::Arc<Vec<u8>>>,
     /// The full-size picture (and video frames) still show an older angle;
     /// only `work` is up to date (while the angle slider is dragged).
     pub full_outdated: bool,
@@ -139,6 +142,8 @@ impl Scene {
             video: None,
             still_index: 0,
             quarter_turns: 0,
+            exif: None,
+            exif_raw: None,
             trim: [0, 0],
             angle: 0.0,
             full_outdated: false,
@@ -166,6 +171,12 @@ impl Scene {
             self.full = std::sync::Arc::new(v.frames[i].clone());
             self.work = v.work[i].clone();
         }
+    }
+
+    /// Keep the photo's EXIF block, and what it reads as.
+    pub fn set_exif(&mut self, raw: Option<Vec<u8>>) {
+        self.exif = raw.as_deref().and_then(crate::exif::parse);
+        self.exif_raw = raw.map(std::sync::Arc::new);
     }
 
     pub fn is_video(&self) -> bool {

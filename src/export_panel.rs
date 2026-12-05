@@ -58,8 +58,13 @@ pub fn size_picker(app: &mut StudioApp, ui: &mut egui::Ui) {
             Some((s, e)) => natural_size(s.full.dimensions(), s.crop, &e.border),
             None => natural_size(source, sc.crop, &app.border),
         };
+        // Carousel: the size is each slide's.
+        let natural = if app.saves_carousel() { app.carousel.slide_natural(natural.0, natural.1) } else { natural };
         let (w, h) = app.export_size.output(natural);
-        note(ui, format!("Saves {w} × {h} px, crop and border included"));
+        // The carousel's own note gives the slide size.
+        if !app.saves_carousel() {
+            note(ui, format!("Saves {w} × {h} px, crop and border included"));
+        }
         if app.export_size.too_big(natural) {
             note(ui, "The picture is smaller than this size; pictures are not enlarged.".into());
         }
@@ -121,11 +126,7 @@ pub fn export_hint(app: &StudioApp, several: Option<usize>) -> String {
     }
     let (format, size) = (app.export_format.label(), app.export_size.label());
     if app.saves_carousel() {
-        let (w, h) = app.carousel.slide.size();
-        return format!(
-            "Saves the open photo as {} {format} slides of up to {w} × {h} px, numbered from the left",
-            app.carousel.slides
-        );
+        return format!("Saves the open photo as {} {format} slides, each {size}, numbered from the left", app.carousel.slides);
     }
     if app.saves_slideshow() {
         return format!("Saves a GIF of the selected photos, each shown for {} s, at {size}", crate::slider::text(app.slide_seconds as f64));
@@ -216,9 +217,14 @@ pub fn carousel(app: &mut StudioApp, ui: &mut egui::Ui) {
     if !app.export_format.is_still() || app.scene.is_none() {
         return;
     }
-    ui.checkbox(&mut app.carousel_on, "Instagram carousel").on_hover_text(
+    let r = ui.checkbox(&mut app.carousel_on, "Instagram carousel").on_hover_text(
         "Cut the photo into slides that sit side by side: swiping through the post pans across the picture",
     );
+    // Start at Instagram's own width; the Size below can change it.
+    if r.changed() && app.carousel_on {
+        app.export_size = crate::export_size::ExportSize::INSTAGRAM;
+        app.export_custom = false;
+    }
     if !app.carousel_on {
         return;
     }
@@ -229,13 +235,13 @@ pub fn carousel(app: &mut StudioApp, ui: &mut egui::Ui) {
         ui.label("Shape");
         for s in Slide::ALL {
             let (w, h) = s.size();
-            ui.selectable_value(&mut app.carousel.slide, s, s.label()).on_hover_text(format!("{w} × {h} px each"));
+            ui.selectable_value(&mut app.carousel.slide, s, s.label()).on_hover_text(format!("Instagram shows these at {w} × {h} px"));
         }
     });
     let Some(sc) = &app.scene else { return };
     let (w, h) = natural_size(sc.full.dimensions(), sc.crop, &app.border);
     let [_, _, kw, kh] = app.carousel.kept(w, h);
-    let (sw, sh) = app.carousel.slide_size(w, h);
+    let (sw, sh) = app.carousel.slide_size(w, h, app.export_size);
     let mut text = format!("{} slides of {sw} × {sh} px.", app.carousel.slides);
     // A pixel of rounding is not worth a note.
     let pct = |cut: u32, of: u32| crate::slider::text(cut as f64 * 100.0 / of as f64);
@@ -251,5 +257,30 @@ pub fn carousel(app: &mut StudioApp, ui: &mut egui::Ui) {
         .clicked()
     {
         app.crop_for_carousel();
+    }
+}
+
+/// Whether saved stills keep the photo's camera information, and its location.
+pub fn camera_info(app: &mut StudioApp, ui: &mut egui::Ui) {
+    if !app.export_format.is_still() {
+        return;
+    }
+    let before = (app.prefs.keep_exif, app.prefs.keep_location);
+    ui.checkbox(&mut app.prefs.keep_exif, "Keep camera info (EXIF)").on_hover_text(
+        "Camera, lens, exposure and date are written into the saved picture. Without this the file has none.",
+    );
+    if app.prefs.keep_exif {
+        ui.horizontal(|ui| {
+            ui.add_space(22.0);
+            ui.checkbox(&mut app.prefs.keep_location, "Include location").on_hover_text(
+                "Where the photo was taken (GPS), when the photo has it. Off: the location is left out.",
+            );
+        });
+    }
+    if before != (app.prefs.keep_exif, app.prefs.keep_location) {
+        app.prefs.save();
+    }
+    if app.scene.as_ref().is_some_and(|s| s.exif_raw.is_none()) && app.prefs.keep_exif {
+        note(ui, "This photo has no camera information to keep.");
     }
 }

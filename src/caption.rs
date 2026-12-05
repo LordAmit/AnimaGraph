@@ -43,6 +43,8 @@ pub struct Caption {
     pub margin: f32,
     pub shadow: bool,
     pub area: Area,
+    /// Camera information, drawn apart from the text with its own place and look.
+    pub info: crate::camera_info::CameraInfo,
 }
 
 pub const DEFAULT_SIZE: f32 = 0.07;
@@ -62,6 +64,7 @@ impl Default for Caption {
             margin: DEFAULT_MARGIN,
             shadow: true,
             area: Area::Picture,
+            info: crate::camera_info::CameraInfo::default(),
         }
     }
 }
@@ -91,6 +94,28 @@ impl Caption {
     /// flag is true when it is drawn on the whole output (picture and
     /// border), so it is blended after the border is added.
     pub fn render_with_border(&self, w: u32, h: u32, border: &crate::border::Border) -> Option<(RgbaImage, bool)> {
+        let text = self.text_with_border(w, h, border);
+        if !self.info.visible() {
+            return text;
+        }
+        // The camera information covers the whole output, border included.
+        let [ow, oh, ox, oy] = border.layout(w as f32, h as f32);
+        let (ow_px, oh_px) = ((ow.round() as u32).max(w), (oh.round() as u32).max(h));
+        let mut canvas = match text {
+            Some((img, true)) => img,
+            Some((img, false)) => {
+                let mut c = RgbaImage::new(ow_px, oh_px);
+                image::imageops::replace(&mut c, &img, ox.round() as i64, oy.round() as i64);
+                c
+            }
+            None => RgbaImage::new(ow_px, oh_px),
+        };
+        self.info.draw(&mut canvas, [ox, oy, w as f32, h as f32]);
+        Some((canvas, true))
+    }
+
+    /// The caption text alone (see `render_with_border`).
+    fn text_with_border(&self, w: u32, h: u32, border: &crate::border::Border) -> Option<(RgbaImage, bool)> {
         if !self.on_border(border) {
             return self.render(w, h).map(|img| (img, false));
         }

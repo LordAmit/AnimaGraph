@@ -7,6 +7,8 @@ mod applelog;
 mod automask;
 mod batch_export;
 mod border;
+mod camera_info;
+mod camera_info_panel;
 mod canvas;
 mod carousel;
 mod caption;
@@ -34,6 +36,8 @@ mod mcp_window;
 #[cfg(target_os = "macos")]
 mod macexport;
 mod develop;
+mod exif;
+mod exif_write;
 mod export;
 mod export_panel;
 mod export_size;

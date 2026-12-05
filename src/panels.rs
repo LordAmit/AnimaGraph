@@ -359,6 +359,7 @@ pub fn side_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
                     crate::panels::crop_card(app, ui);
                     crate::panels::border_card(app, ui);
                     crate::panels::caption_card(app, ui);
+                    crate::camera_info_panel::card(app, ui);
                 },
             );
         }
@@ -882,10 +883,8 @@ fn export_card(app: &mut StudioApp, ui: &mut egui::Ui) {
         crate::export_panel::video_choice(app, ui);
         crate::export_panel::slideshow_choice(app, ui);
         crate::export_panel::carousel(app, ui);
-        // Carousel slides have Instagram's own size.
-        if !app.saves_carousel() {
-            crate::export_panel::size_picker(app, ui);
-        }
+        crate::export_panel::camera_info(app, ui);
+        crate::export_panel::size_picker(app, ui);
         let can = app.can_export();
         let still = app.export_format.is_still();
         let several = crate::export_panel::selected_to_save(app);
@@ -2285,11 +2284,22 @@ pub fn caption_card(app: &mut StudioApp, ui: &mut egui::Ui) {
 
 /// Font list (built-in, added, installed) with search, plus adding a font file.
 fn font_picker(app: &mut StudioApp, ui: &mut egui::Ui) {
+    font_picker_for(app, ui, "caption_font", |a| &mut a.caption.font);
+}
+
+/// The font list for one font setting (`font` picks which).
+pub(crate) fn font_picker_for(
+    app: &mut StudioApp,
+    ui: &mut egui::Ui,
+    id: &str,
+    font: fn(&mut StudioApp) -> &mut crate::fonts::FontEntry,
+) {
     use crate::fonts::{FontEntry, FontSource};
     ui.horizontal(|ui| {
         ui.label("Font");
-        let current = app.caption.font.name.clone();
-        egui::ComboBox::from_id_salt("caption_font")
+        let chosen = font(app).clone();
+        let current = chosen.name.clone();
+        egui::ComboBox::from_id_salt(id)
             .selected_text(current)
             .width(200.0)
             // Long font names are cut with "…" so the bar never grows.
@@ -2366,7 +2376,7 @@ fn font_picker(app: &mut StudioApp, ui: &mut egui::Ui) {
                                     }
                                     let (rect, resp) =
                                         ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h - 2.0), Sense::click());
-                                    let selected = app.caption.font == *f;
+                                    let selected = chosen == *f;
                                     if selected || resp.hovered() {
                                         ui.painter().rect_filled(
                                             rect,
@@ -2423,14 +2433,14 @@ fn font_picker(app: &mut StudioApp, ui: &mut egui::Ui) {
                     ui.ctx().request_repaint();
                 }
                 if let Some(f) = pick {
-                    app.caption.font = f;
+                    *font(app) = f;
                     ui.close();
                 }
                 if let Some(f) = remove {
                     match crate::fonts::remove_added_font(&f) {
                         Ok(()) => {
-                            if app.caption.font == f {
-                                app.caption.font = FontEntry::builtin();
+                            if *font(app) == f {
+                                *font(app) = FontEntry::builtin();
                             }
                             app.fonts_added = crate::fonts::added_fonts();
                         }

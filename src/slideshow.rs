@@ -100,6 +100,7 @@ impl StudioApp {
                 size: self.export_size,
                 format: Format::Png,
                 target: PathBuf::new(),
+                metadata: None,
             })
             .collect();
         let n = photos.len();
@@ -128,6 +129,7 @@ mod tests {
             size: crate::export_size::ExportSize::ORIGINAL,
             format: Format::Png,
             target: PathBuf::new(),
+            metadata: None,
         }
     }
 

@@ -22,6 +22,10 @@ pub struct Prefs {
     pub mcp_folders: Vec<String>,
     /// Let an assistant work in the open window (live mode).
     pub mcp_live: bool,
+    /// Write the photo's camera information (EXIF) into saved stills, and
+    /// its location too.
+    pub keep_exif: bool,
+    pub keep_location: bool,
 }
 
 /// Choices for the still photo's view quality: (long side, label).
@@ -42,6 +46,8 @@ impl Default for Prefs {
             convert_log: true,
             mcp_folders: Vec::new(),
             mcp_live: true,
+            keep_exif: true,
+            keep_location: false,
         }
     }
 }
@@ -70,6 +76,8 @@ impl Prefs {
                 "caption_font" => p.caption_font = v.trim().to_string(),
                 "convert_log" => p.convert_log = v.trim() != "0",
                 "mcp_live" => p.mcp_live = v.trim() != "0",
+                "keep_exif" => p.keep_exif = v.trim() != "0",
+                "keep_location" => p.keep_location = v.trim() == "1",
                 "mcp_folders" => {
                     p.mcp_folders = v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
                 }
@@ -89,14 +97,16 @@ impl Prefs {
     pub fn to_text(&self) -> String {
         let join = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(",");
         format!(
-            "hidden={}\ncollapsed={}\ncaption_font={}\nstill_view={}\nconvert_log={}\nmcp_folders={}\nmcp_live={}\n",
+            "hidden={}\ncollapsed={}\ncaption_font={}\nstill_view={}\nconvert_log={}\nmcp_folders={}\nmcp_live={}\nkeep_exif={}\nkeep_location={}\n",
             join(&self.hidden),
             join(&self.collapsed),
             self.caption_font,
             self.still_view,
             u8::from(self.convert_log),
             self.mcp_folders.join("|"),
-            u8::from(self.mcp_live)
+            u8::from(self.mcp_live),
+            u8::from(self.keep_exif),
+            u8::from(self.keep_location)
         )
     }
 
@@ -124,6 +134,8 @@ mod tests {
         p.convert_log = false;
         p.mcp_folders = vec!["/a b/c".into(), "/d".into()];
         p.mcp_live = false;
+        p.keep_exif = false;
+        p.keep_location = true;
         assert_eq!(Prefs::parse(&p.to_text()), p);
     }
 }

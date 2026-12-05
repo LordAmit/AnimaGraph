@@ -79,29 +79,42 @@ impl Carousel {
         }
     }
 
-    /// Size of each slide: Instagram's, or smaller for a small picture
-    /// (pictures are not enlarged).
-    pub fn slide_size(&self, w: u32, h: u32) -> (u32, u32) {
+    /// One slide of a `w` x `h` finished picture at full size.
+    pub fn slide_natural(&self, w: u32, h: u32) -> (u32, u32) {
         let [_, _, kw, _] = self.kept(w, h);
-        let (sw, sh) = self.slide.size();
-        let each = (kw / self.slides).clamp(1, sw);
-        (each, ((each as f32 * sh as f32 / sw as f32).round() as u32).max(1))
+        let each = (kw / self.slides).max(1);
+        (each, self.height_for(each))
     }
 
-    /// The finished picture cut into slides, left to right.
-    pub fn split(&self, img: &RgbaImage) -> Vec<RgbaImage> {
+    fn height_for(&self, width: u32) -> u32 {
+        let (sw, sh) = self.slide.size();
+        ((width as f32 * sh as f32 / sw as f32).round() as u32).max(1)
+    }
+
+    /// Size of each slide at the chosen export size (pictures are not
+    /// enlarged); the slide keeps its exact proportions.
+    pub fn slide_size(&self, w: u32, h: u32, size: crate::export_size::ExportSize) -> (u32, u32) {
+        let (each, _) = size.output(self.slide_natural(w, h));
+        (each, self.height_for(each))
+    }
+
+    /// The finished picture cut into slides of `size`, left to right.
+    pub fn split(&self, img: &RgbaImage, size: crate::export_size::ExportSize) -> Vec<RgbaImage> {
         let [x, y, kw, kh] = self.kept(img.width(), img.height());
         let kept = image::imageops::crop_imm(img, x, y, kw, kh).to_image();
-        let (sw, sh) = self.slide_size(img.width(), img.height());
+        let (sw, sh) = self.slide_size(img.width(), img.height(), size);
         let strip = image::imageops::resize(&kept, sw * self.slides, sh, image::imageops::FilterType::Lanczos3);
         (0..self.slides).map(|i| image::imageops::crop_imm(&strip, i * sw, 0, sw, sh).to_image()).collect()
     }
 }
 
 /// The largest centred crop whose finished picture (with `border`) has the
-/// proportions `ratio`. The border grows with the crop, so the crop's own
-/// proportions are found step by step.
-pub fn crop_with_border(ratio: f32, w: u32, h: u32, border: &crate::border::Border) -> crate::crop::CropRect {
+/// proportions `ratio`. The border is a share of the photo's shorter side,
+/// so the proportions are the same at any saved size; as the border grows
+/// with the crop, the crop's own proportions are found step by step. Fails
+/// when the border fixes the finished proportions itself (a border output
+/// ratio).
+pub fn crop_with_border(ratio: f32, w: u32, h: u32, border: &crate::border::Border) -> Result<crate::crop::CropRect, String> {
     let finished = |r: f32| {
         let c = crate::crop::CropRect::largest(r, [0.5, 0.5], w, h);
         let [_, _, cw, ch] = c.pixels(w, h);
@@ -117,12 +130,20 @@ pub fn crop_with_border(ratio: f32, w: u32, h: u32, border: &crate::border::Bord
             hi = mid;
         }
     }
-    finished((lo * hi).sqrt()).0
+    let (crop, got) = finished((lo * hi).sqrt());
+    if (got / ratio - 1.0).abs() > 0.005 {
+        return Err(format!(
+            "The border keeps the finished picture at {} whatever the crop, so it cannot fit the carousel. \
+             Choose Even or Keep shape under Output shape in Border, then Crop to fit again.",
+            crate::panels::ratio_text(got, 1.0)
+        ));
+    }
+    Ok(crop)
 }
 
 /// Write the slides as `name_1`, `name_2`… next to `target`, never over an
 /// existing file. Returns the first one.
-fn save_slides(slides: &[RgbaImage], format: Format, target: &Path) -> Result<PathBuf, String> {
+fn save_slides(slides: &[RgbaImage], format: Format, target: &Path, meta: Option<&crate::exif_write::Metadata>) -> Result<PathBuf, String> {
     let folder = target.parent().unwrap_or(Path::new("."));
     let stem = target.file_stem().map_or("carousel".into(), |s| s.to_string_lossy().into_owned());
     let ext = format.extension().unwrap_or("jpg");
@@ -130,7 +151,8 @@ fn save_slides(slides: &[RgbaImage], format: Format, target: &Path) -> Result<Pa
     let mut first = None;
     for (i, s) in slides.iter().enumerate() {
         let path = unique_target(folder, &format!("{stem}_{}", i + 1), ext, &taken);
-        crate::export::save_still(format, s, &path)?;
+        let exif = meta.and_then(|m| m.for_size(s.width(), s.height()));
+        crate::export::save_still_with(format, s, &path, exif.as_deref())?;
         taken.insert(path.clone());
         first.get_or_insert(path);
     }
@@ -149,9 +171,15 @@ impl StudioApp {
         let ratio = self.carousel.ratio();
         let border = self.border;
         let Some(s) = &mut self.scene else { return };
+        let rect = match crop_with_border(ratio, s.full.width(), s.full.height(), &border) {
+            Ok(r) => r,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
         s.checkpoint();
         s.aspect = crate::crop::Aspect::Free;
-        let rect = crop_with_border(ratio, s.full.width(), s.full.height(), &border);
         self.set_crop(rect);
         self.pick_tool(crate::app::Tool::Crop);
     }
@@ -183,15 +211,17 @@ impl StudioApp {
             size: crate::export_size::ExportSize::ORIGINAL,
             format,
             target: PathBuf::new(),
+            metadata: self.metadata_for(scene),
         };
         let carousel = self.carousel;
+        let size = self.export_size;
         let progress = Arc::new(Progress::new());
         let p = progress.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let slides = carousel.split(&job.render());
+            let slides = carousel.split(&job.render(), size);
             p.permille.store(500, Ordering::Relaxed);
-            let _ = tx.send(TaskResult::Saved(save_slides(&slides, format, &target)));
+            let _ = tx.send(TaskResult::Saved(save_slides(&slides, format, &target, job.metadata.as_ref())));
         });
         self.status = format!("Saving {} carousel slides…", carousel.slides);
         self.task = Some(Task { progress, rx, kind: TaskKind::Export, label: "Saving slides".into() });
@@ -233,6 +263,7 @@ pub fn draw_guide(painter: &egui::Painter, out: Rect, size: (f32, f32), c: &Caro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export_size::ExportSize;
 
     #[test]
     fn a_wide_photo_becomes_slides_at_instagram_size_that_join_up() {
@@ -243,7 +274,7 @@ mod tests {
             *p = image::Rgba([(x * 255 / 2999) as u8, 0, 0, 255]);
         }
         assert_eq!(c.kept(3000, 1500), [300, 0, 2400, 1500]);
-        let slides = c.split(&img);
+        let slides = c.split(&img, ExportSize::INSTAGRAM);
         assert_eq!(slides.len(), 2);
         assert!(slides.iter().all(|s| s.dimensions() == (1080, 1350)));
         // The right edge of slide 1 meets the left edge of slide 2.
@@ -257,8 +288,8 @@ mod tests {
     fn a_tall_photo_is_trimmed_top_and_bottom_and_small_photos_are_not_enlarged() {
         let c = Carousel { slides: 3, slide: Slide::Square };
         assert_eq!(c.kept(900, 600), [0, 150, 900, 300]);
-        assert_eq!(c.slide_size(900, 600), (300, 300));
-        assert_eq!(c.split(&RgbaImage::new(900, 600)).len(), 3);
+        assert_eq!(c.slide_size(900, 600, ExportSize::INSTAGRAM), (300, 300));
+        assert_eq!(c.split(&RgbaImage::new(900, 600), ExportSize::INSTAGRAM).len(), 3);
     }
 
     #[test]
@@ -270,7 +301,7 @@ mod tests {
             Border { enabled: true, size: 0.01, ..Border::default() },
             Border { enabled: true, size: 0.05, sides: [true, false, true, false], ..Border::default() },
         ] {
-            let crop = crop_with_border(c.ratio(), 4000, 3000, &border);
+            let crop = crop_with_border(c.ratio(), 4000, 3000, &border).unwrap();
             let [_, _, cw, ch] = crop.pixels(4000, 3000);
             let [ow, oh, _, _] = border.layout(cw as f32, ch as f32);
             // At most the pixels lost to rounding are trimmed by the carousel.
@@ -279,13 +310,80 @@ mod tests {
         }
     }
 
+    /// Through the real saving path: the border is the same share of the
+    /// picture at every saved size, so nothing of it is trimmed.
+    #[test]
+    fn the_border_survives_at_every_saved_size() {
+        use crate::border::Border;
+        use crate::still_export::StillJob;
+        let c = Carousel::default();
+        let photo = std::sync::Arc::new(RgbaImage::from_pixel(4032, 3024, image::Rgba([0, 0, 0, 255])));
+        // White border 2% on top and bottom only, as for a carousel.
+        let border = Border { enabled: true, size: 0.02, sides: [true, false, true, false], ..Border::default() };
+        let crop = crop_with_border(c.ratio(), 4032, 3024, &border).unwrap();
+        let edits = crate::scene::Edits { border, ..Default::default() };
+        for size in [ExportSize::ORIGINAL, ExportSize::long(2000)] {
+            let job = StillJob {
+                full: photo.clone(),
+                crop,
+                edits: edits.clone(),
+                size,
+                format: Format::Png,
+                target: PathBuf::new(),
+                metadata: None,
+            };
+            let finished = job.render();
+            for slide_size in [ExportSize::ORIGINAL, ExportSize::INSTAGRAM, ExportSize::long(600)] {
+                for s in c.split(&finished, slide_size) {
+                    let (w, h) = s.dimensions();
+                    // The border band at top and bottom is there (2% of the photo's height, about 1.9% of the slide's).
+                    let band = (h as f32 * 0.019).floor() as u32;
+                    for y in (0..band.saturating_sub(1)).chain(h - band + 1..h) {
+                        assert!(s.get_pixel(w / 2, y)[0] > 200, "{size:?} {slide_size:?}: row {y} of {h} is not border");
+                    }
+                    // The photo starts right after, and fills the sides.
+                    assert!(s.get_pixel(w / 2, band + 2)[0] < 40 && s.get_pixel(0, h / 2)[0] < 40);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_border_that_fixes_the_proportions_cannot_fit() {
+        use crate::border::{Border, BorderFit};
+        let c = Carousel::default();
+        let square = Border { enabled: true, fit: BorderFit::Ratio(crate::crop::Aspect::Square), ..Border::default() };
+        assert!(crop_with_border(c.ratio(), 4000, 3000, &square).is_err());
+        // A Polaroid frame grows with the crop: it fits, with or without a
+        // card size (the bottom strip only goes so deep, so a card size does
+        // not fix the proportions).
+        assert!(crop_with_border(c.ratio(), 4000, 3000, &Border::polaroid()).is_ok());
+        let card = Border { target: Some(1.2), ..Border::polaroid() };
+        assert!(crop_with_border(c.ratio(), 4000, 3000, &card).is_ok());
+        let keep = Border { enabled: true, fit: BorderFit::KeepShape, ..Border::default() };
+        assert!(crop_with_border(c.ratio(), 4000, 3000, &keep).is_ok());
+    }
+
+    #[test]
+    fn the_export_size_sets_each_slide() {
+        use crate::export_size::Side;
+        let c = Carousel::default();
+        // 4000 x 2500 finished picture: two 4:5 slides of 2000 x 2500 at full size.
+        assert_eq!(c.slide_size(4000, 2500, ExportSize::ORIGINAL), (2000, 2500));
+        assert_eq!(c.slide_size(4000, 2500, ExportSize::INSTAGRAM), (1080, 1350));
+        assert_eq!(c.slide_size(4000, 2500, ExportSize::long(1000)), (800, 1000));
+        assert_eq!(c.slide_size(4000, 2500, ExportSize { side: Side::Height, px: 1440 }), (1152, 1440));
+        let slides = c.split(&RgbaImage::new(4000, 2500), ExportSize::long(1000));
+        assert!(slides.iter().all(|s| s.dimensions() == (800, 1000)));
+    }
+
     #[test]
     fn slides_are_saved_with_numbers_and_never_over_a_file() {
         let dir = std::env::temp_dir().join(format!("animagraph_carousel_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("pic_1.png"), b"x").unwrap();
         let slides = vec![RgbaImage::new(4, 5), RgbaImage::new(4, 5)];
-        let first = save_slides(&slides, Format::Png, &dir.join("pic.png")).unwrap();
+        let first = save_slides(&slides, Format::Png, &dir.join("pic.png"), None).unwrap();
         assert_eq!(first, dir.join("pic_1 2.png"));
         assert!(dir.join("pic_2.png").exists());
         let _ = std::fs::remove_dir_all(&dir);

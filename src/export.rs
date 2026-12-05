@@ -91,37 +91,48 @@ pub fn save(format: Format, frames: &[RgbaImage], fps: u32, target: &Path, repea
 /// Save one picture as PNG, JPEG or HEIC, labelled as sRGB (the colours
 /// Animagraph works in) so other apps show the same colours.
 pub fn save_still(format: Format, img: &RgbaImage, target: &Path) -> Result<PathBuf, String> {
+    save_still_with(format, img, target, None)
+}
+
+/// The same, with camera information (an EXIF block) written into the file.
+pub fn save_still_with(format: Format, img: &RgbaImage, target: &Path, exif: Option<&[u8]>) -> Result<PathBuf, String> {
     match format {
-        Format::Jpeg => save_jpeg_srgb(img, target)?,
-        Format::Heif => save_heif(img, target)?,
-        _ => save_png_srgb(img, target)?,
+        Format::Jpeg => save_jpeg_srgb(img, target, exif)?,
+        Format::Heif => save_heif(img, target, exif)?,
+        _ => save_png_srgb(img, target, exif)?,
     }
     Ok(target.to_path_buf())
 }
 
 /// PNG with an sRGB profile.
-fn save_png_srgb(img: &RgbaImage, target: &Path) -> Result<(), String> {
+fn save_png_srgb(img: &RgbaImage, target: &Path, exif: Option<&[u8]>) -> Result<(), String> {
     use image::ImageEncoder;
     let file = std::fs::File::create(target).map_err(|e| e.to_string())?;
     let mut enc = image::codecs::png::PngEncoder::new(std::io::BufWriter::new(file));
     let _ = enc.set_icc_profile(crate::colour::srgb_icc());
+    if let Some(e) = exif {
+        let _ = enc.set_exif_metadata(e.to_vec());
+    }
     enc.write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)
         .map_err(|e| e.to_string())
 }
 
 /// JPEG (quality 92) with an sRGB profile.
-fn save_jpeg_srgb(img: &RgbaImage, target: &Path) -> Result<(), String> {
+fn save_jpeg_srgb(img: &RgbaImage, target: &Path, exif: Option<&[u8]>) -> Result<(), String> {
     use image::ImageEncoder;
     let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
     let file = std::fs::File::create(target).map_err(|e| e.to_string())?;
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 92);
     let _ = enc.set_icc_profile(crate::colour::srgb_icc());
+    if let Some(e) = exif {
+        let _ = enc.set_exif_metadata(e.to_vec());
+    }
     enc.write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
         .map_err(|e| e.to_string())
 }
 
 /// HEIF (.heic) through the encoder built into macOS.
-fn save_heif(img: &RgbaImage, target: &Path) -> Result<(), String> {
+fn save_heif(img: &RgbaImage, target: &Path, exif: Option<&[u8]>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let tmp = std::env::temp_dir().join(format!(
@@ -129,8 +140,8 @@ fn save_heif(img: &RgbaImage, target: &Path) -> Result<(), String> {
             std::process::id(),
             std::thread::current().id()
         ));
-        // The sRGB profile in this PNG goes into the HEIC file.
-        save_png_srgb(img, &tmp)?;
+        // The sRGB profile and the camera information in this PNG go into the HEIC file.
+        save_png_srgb(img, &tmp, exif)?;
         let out = Command::new("/usr/bin/sips")
             .args(["-s", "format", "heic", "-s", "formatOptions", "90"])
             .arg(&tmp)
@@ -147,7 +158,7 @@ fn save_heif(img: &RgbaImage, target: &Path) -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (img, target);
+        let _ = (img, target, exif);
         Err("HEIF export works on macOS only. Choose PNG or JPEG.".into())
     }
 }

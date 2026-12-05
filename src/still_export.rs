@@ -18,6 +18,8 @@ pub struct StillJob {
     pub size: ExportSize,
     pub format: Format,
     pub target: PathBuf,
+    /// Camera information to write, when it is kept.
+    pub metadata: Option<crate::exif_write::Metadata>,
 }
 
 impl StillJob {
@@ -30,7 +32,9 @@ impl StillJob {
     }
 
     pub fn run(self) -> Result<PathBuf, String> {
-        crate::export::save_still(self.format, &self.render(), &self.target)
+        let img = self.render();
+        let exif = self.metadata.as_ref().and_then(|m| m.for_size(img.width(), img.height()));
+        crate::export::save_still_with(self.format, &img, &self.target, exif.as_deref())
     }
 }
 
@@ -51,7 +55,7 @@ mod tests {
 
     fn job(size: ExportSize, edits: Edits, crop: CropRect) -> StillJob {
         let full = RgbaImage::from_pixel(400, 300, image::Rgba([100, 100, 100, 255]));
-        StillJob { full: full.into(), crop, edits, size, format: Format::Png, target: PathBuf::new() }
+        StillJob { full: full.into(), crop, edits, size, format: Format::Png, target: PathBuf::new(), metadata: None }
     }
 
     #[test]

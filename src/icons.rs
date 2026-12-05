@@ -40,6 +40,8 @@ pub enum Icon {
     RotateRight,
     ZoomOut,
     Logo,
+    NoteArrow,
+    Text,
 }
 
 impl Icon {
@@ -49,6 +51,8 @@ impl Icon {
             Icon::Brush => egui::include_image!("../assets/icons/brush.svg"),
             Icon::Eraser => egui::include_image!("../assets/icons/eraser.svg"),
             Icon::Arrow => egui::include_image!("../assets/icons/arrow.svg"),
+            Icon::NoteArrow => egui::include_image!("../assets/icons/note_arrow.svg"),
+            Icon::Text => egui::include_image!("../assets/icons/text.svg"),
             Icon::Pin => egui::include_image!("../assets/icons/pin.svg"),
             Icon::Hand => egui::include_image!("../assets/icons/hand.svg"),
             Icon::Undo => egui::include_image!("../assets/icons/undo.svg"),

@@ -79,8 +79,14 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
     // Fit the output into the canvas, then apply zoom and pan.
     // Keep clear of the tool rail (left), the view switch (top) and the playback bar (bottom).
     // The crop bar is as high as its rows of guides.
+    let text_tool = app.view == View::Edit && app.tool == Tool::Text;
+    let arrow_tool = app.view == View::Edit && app.tool == Tool::Note;
     let bottom = if crop_tool {
         ui.ctx().memory(|m| m.area_rect(crop_bar_id())).map_or(160.0, |r| r.height() + 34.0)
+    } else if text_tool {
+        ui.ctx().memory(|m| m.area_rect(crate::text_canvas::bar_id())).map_or(120.0, |r| r.height() + 34.0)
+    } else if arrow_tool {
+        ui.ctx().memory(|m| m.area_rect(crate::pointer_panel::bar_id())).map_or(140.0, |r| r.height() + 34.0)
     } else {
         84.0
     };
@@ -170,19 +176,40 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             painter.line_segment([Pos2::new(img_rect.left(), y), Pos2::new(img_rect.right(), y)], stroke);
         }
     }
-    // Caption preview over the kept part of the picture.
+    // Caption preview (text, camera info, arrows) over the kept part of the
+    // picture, or over the whole output when it reaches into the border.
+    let crop_screen = {
+        let c = scene.crop;
+        Rect::from_min_max(to_screen([c.x, c.y]), to_screen([c.x + c.w, c.y + c.h]))
+    };
+    let layer_rect = if app.caption_on_border && border.enabled { out_rect } else { crop_screen };
     if !crop_tool && compare != Compare::Original {
         if let Some(t) = &app.caption_tex {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            if app.caption_on_border && border.enabled {
-                // In the border: drawn over the whole output.
-                painter.image(t.id(), out_rect, uv, Color32::WHITE);
-            } else {
-                let c = scene.crop;
-                let r = Rect::from_min_max(to_screen([c.x, c.y]), to_screen([c.x + c.w, c.y + c.h]));
-                painter.image(t.id(), r, uv, Color32::WHITE);
-            }
+            painter.image(t.id(), layer_rect, uv, Color32::WHITE);
         }
+    }
+    let note_tool = app.view == View::Edit && app.tool == Tool::Note && !crop_tool && compare == Compare::Edited;
+    let text_tool = text_tool && compare == Compare::Edited;
+    if text_tool {
+        let screen = crate::note_canvas::Screen {
+            photo: full_rect,
+            overlay: layer_rect,
+            picture: crop_screen,
+            to_norm: &to_norm,
+            to_screen: &to_screen,
+        };
+        crate::text_canvas::draw(app, &painter, &screen, response.hover_pos());
+    }
+    if note_tool {
+        let screen = crate::note_canvas::Screen {
+            photo: full_rect,
+            overlay: layer_rect,
+            picture: crop_screen,
+            to_norm: &to_norm,
+            to_screen: &to_screen,
+        };
+        crate::note_canvas::draw(app, &painter, &screen, response.hover_pos());
     }
     painter.rect_stroke(out_rect, CornerRadius::ZERO, Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Outside);
     // Output size and shape while a border is on.
@@ -288,6 +315,15 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
     // ----- Interaction -----
     let middle_drag = response.dragged_by(egui::PointerButton::Middle);
     let space_held = ui.input(|i| i.key_down(egui::Key::Space));
+    // A drag starting off the picture (a little room left for the crop
+    // grips on its edge) moves the view with any tool.
+    if response.drag_started() {
+        app.pan_outside = response.interact_pointer_pos().is_some_and(|p| !out_rect.expand(14.0).contains(p));
+    }
+    let pan_outside = app.pan_outside && response.dragged();
+    if response.drag_stopped() {
+        app.pan_outside = false;
+    }
     if let Some(target) = app.picking {
         // Eyedropper: show the color under the pointer, click to use it.
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) || response.secondary_clicked() {
@@ -321,7 +357,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
                 }
             }
         }
-    } else if app.tool == Tool::Hand || middle_drag || (space_held && response.dragged()) {
+    } else if app.tool == Tool::Hand || middle_drag || pan_outside || (space_held && response.dragged()) {
         if response.dragged() {
             app.pan += response.drag_delta();
         }
@@ -337,6 +373,32 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
         }
     } else if compare == Compare::Original {
         // Looking only: no editing on the original.
+    } else if text_tool {
+        let crop_screen = {
+            let c = app.scene.as_ref().map_or(CropRect::FULL, |s| s.crop);
+            Rect::from_min_max(to_screen([c.x, c.y]), to_screen([c.x + c.w, c.y + c.h]))
+        };
+        let screen = crate::note_canvas::Screen {
+            photo: full_rect,
+            overlay: layer_rect,
+            picture: crop_screen,
+            to_norm: &to_norm,
+            to_screen: &to_screen,
+        };
+        crate::text_canvas::interact(app, &response, &screen, ui);
+    } else if note_tool {
+        let crop_screen = {
+            let c = app.scene.as_ref().map_or(CropRect::FULL, |s| s.crop);
+            Rect::from_min_max(to_screen([c.x, c.y]), to_screen([c.x + c.w, c.y + c.h]))
+        };
+        let screen = crate::note_canvas::Screen {
+            photo: full_rect,
+            overlay: layer_rect,
+            picture: crop_screen,
+            to_norm: &to_norm,
+            to_screen: &to_screen,
+        };
+        crate::note_canvas::interact(app, &response, &screen, ui);
     } else if editing && app.mask_edit.is_some() && !crop_tool {
         crate::mask_canvas::interact(app, &response, full_rect, ui);
     } else if editing {
@@ -394,6 +456,12 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
     compare_switch(app, ui, area);
     if crop_tool {
         crop_bar(app, ui, area);
+    }
+    if text_tool {
+        crate::text_canvas::bar(app, ui, area);
+    }
+    if arrow_tool && !crop_tool {
+        crate::pointer_panel::bar(app, ui, area);
     }
     if app.view == View::Preview && app.active_clip.is_some() {
         playback_bar(app, ui, area);
@@ -509,7 +577,7 @@ fn interact_edit(
             }
         }
         Tool::Crop => crop_interact(&mut app.crop_drag, &mut app.crop_before, scene, response, to_norm, img_rect),
-        Tool::Hand | Tool::Select => {}
+        Tool::Hand | Tool::Select | Tool::Note | Tool::Text => {}
     }
 }
 
@@ -888,7 +956,7 @@ pub(crate) fn draw_dot_grid(painter: &egui::Painter, rect: Rect) {
     }
 }
 
-fn floating_frame() -> egui::Frame {
+pub(crate) fn floating_frame() -> egui::Frame {
     egui::Frame::default()
         .fill(theme::PANEL_RAISED)
         .stroke(Stroke::new(1.0, theme::BORDER))
@@ -937,6 +1005,8 @@ fn tool_rail(app: &mut StudioApp, ui: &mut egui::Ui, area: Rect) {
                         (Tool::Arrow, Icon::Arrow, "Draw motion arrow (A)\nRight-click an arrow to remove it"),
                         (Tool::Pin, Icon::Pin, "Pin a point that should stay still (P)"),
                         (Tool::Crop, Icon::Crop, "Crop (C)\nDrag corners to resize, drag inside to move,\ndouble-click to reset, Esc to undo the crop. Pick a shape in the Crop card."),
+                        (Tool::Note, Icon::NoteArrow, "Arrows on the photo (N)\nDrag to draw one; drag the caption or camera info to move them"),
+                        (Tool::Text, Icon::Text, "Text on the photo (T)\nClick to add text, drag a text to move it"),
                         (Tool::Hand, Icon::Hand, "Pan the view (H, or hold Space)"),
                     ];
                     for (tool, icon, tip) in tools {

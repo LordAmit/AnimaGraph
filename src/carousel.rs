@@ -23,16 +23,19 @@ pub enum Slide {
     Portrait45,
     Square,
     Portrait34,
+    /// Stories and Reels.
+    Story,
 }
 
 impl Slide {
-    pub const ALL: [Slide; 3] = [Slide::Portrait45, Slide::Square, Slide::Portrait34];
+    pub const ALL: [Slide; 4] = [Slide::Portrait45, Slide::Square, Slide::Portrait34, Slide::Story];
 
     pub fn label(self) -> &'static str {
         match self {
             Slide::Portrait45 => "4:5",
             Slide::Square => "1:1",
             Slide::Portrait34 => "3:4",
+            Slide::Story => "9:16",
         }
     }
 
@@ -42,6 +45,7 @@ impl Slide {
             Slide::Portrait45 => (1080, 1350),
             Slide::Square => (1080, 1080),
             Slide::Portrait34 => (1080, 1440),
+            Slide::Story => (1080, 1920),
         }
     }
 }
@@ -362,6 +366,16 @@ mod tests {
         assert!(crop_with_border(c.ratio(), 4000, 3000, &card).is_ok());
         let keep = Border { enabled: true, fit: BorderFit::KeepShape, ..Border::default() };
         assert!(crop_with_border(c.ratio(), 4000, 3000, &keep).is_ok());
+    }
+
+    #[test]
+    fn story_slides_are_9_by_16() {
+        let c = Carousel { slides: 3, slide: Slide::Story };
+        // Three 9:16 slides side by side: 27:16.
+        assert!((c.ratio() - 27.0 / 16.0).abs() < 1e-4);
+        assert_eq!(c.slide_size(6000, 4000, ExportSize::INSTAGRAM), (1080, 1920));
+        let slides = c.split(&RgbaImage::new(3240, 1920), ExportSize::INSTAGRAM);
+        assert!(slides.len() == 3 && slides.iter().all(|s| s.dimensions() == (1080, 1920)));
     }
 
     #[test]

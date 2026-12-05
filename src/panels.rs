@@ -2218,6 +2218,9 @@ pub fn caption_card(app: &mut StudioApp, ui: &mut egui::Ui) {
                     .text("Margin")
                     .percent()
             );
+            // Moved anywhere: also by dragging the text with the Arrows tool.
+            with_reset!(ui, c.offset[0], 0.0, egui::Slider::new(&mut c.offset[0], -1.0..=1.0).text("Left / right").percent());
+            with_reset!(ui, c.offset[1], 0.0, egui::Slider::new(&mut c.offset[1], -1.0..=1.0).text("Up / down").percent());
             with_reset!(ui, c.opacity, 1.0, egui::Slider::new(&mut c.opacity, 0.1..=1.0).text("Opacity").two_digits());
             ui.horizontal(|ui| {
                 ui.label("Color");
@@ -2284,7 +2287,7 @@ pub fn caption_card(app: &mut StudioApp, ui: &mut egui::Ui) {
 
 /// Font list (built-in, added, installed) with search, plus adding a font file.
 fn font_picker(app: &mut StudioApp, ui: &mut egui::Ui) {
-    font_picker_for(app, ui, "caption_font", |a| &mut a.caption.font);
+    font_picker_for(app, ui, "caption_font", |a| &mut a.caption.font, true);
 }
 
 /// The font list for one font setting (`font` picks which).
@@ -2293,6 +2296,8 @@ pub(crate) fn font_picker_for(
     ui: &mut egui::Ui,
     id: &str,
     font: fn(&mut StudioApp) -> &mut crate::fonts::FontEntry,
+    // "Add font", "Fonts folder" and where the font comes from, under the list.
+    extras: bool,
 ) {
     use crate::fonts::{FontEntry, FontSource};
     ui.horizontal(|ui| {
@@ -2449,6 +2454,9 @@ pub(crate) fn font_picker_for(
                 }
             });
     });
+    if !extras {
+        return;
+    }
     ui.horizontal(|ui| {
         if ui
             .add(icons::button(Icon::Plus, "Add font", theme::TEXT))
@@ -2464,7 +2472,7 @@ pub(crate) fn font_picker_for(
                     Ok(entry) => {
                         app.fonts_added = crate::fonts::added_fonts();
                         app.status = format!("Added font {}. Saved in {}", entry.name, crate::fonts::fonts_dir().display());
-                        app.caption.font = entry;
+                        *font(app) = entry;
                     }
                     Err(e) => app.error = Some(e),
                 }
@@ -2480,7 +2488,7 @@ pub(crate) fn font_picker_for(
             crate::export::reveal(&dir);
         }
     });
-    let source = match app.caption.font.source {
+    let source = match font(app).source {
         FontSource::BuiltIn => "Built-in font",
         FontSource::Added => "Added font, kept in the app",
         FontSource::Installed => "Installed on this computer",

@@ -232,10 +232,13 @@ pub fn carousel(app: &mut StudioApp, ui: &mut egui::Ui) {
         ui.label("Slides");
         ui.add(egui::DragValue::new(&mut app.carousel.slides).range(SLIDES).speed(0.05))
             .on_hover_text("How many pictures the photo is cut into");
+    });
+    ui.horizontal(|ui| {
         ui.label("Shape");
         for s in Slide::ALL {
             let (w, h) = s.size();
-            ui.selectable_value(&mut app.carousel.slide, s, s.label()).on_hover_text(format!("Instagram shows these at {w} × {h} px"));
+            let what = if s == Slide::Story { "Stories and Reels" } else { "posts" };
+            ui.selectable_value(&mut app.carousel.slide, s, s.label()).on_hover_text(format!("Instagram {what}: {w} × {h} px"));
         }
     });
     let Some(sc) = &app.scene else { return };

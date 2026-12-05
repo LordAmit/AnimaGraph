@@ -45,6 +45,23 @@ pub struct Caption {
     pub area: Area,
     /// Camera information, drawn apart from the text with its own place and look.
     pub info: crate::camera_info::CameraInfo,
+    /// The text moved right and down, as fractions of the longest side of
+    /// the picture it is drawn on (dragging it on the photo sets this).
+    pub offset: [f32; 2],
+    /// Arrows drawn on the photo.
+    pub pointers: Vec<crate::pointer::Pointer>,
+    /// Text boxes placed on the photo.
+    pub texts: Vec<crate::text_box::TextBox>,
+}
+
+/// The caption layer for a picture, and where its text and camera
+/// information sit on it (x, y, width, height, in its pixels).
+pub struct Overlay {
+    pub image: Option<(RgbaImage, bool)>,
+    pub text: Option<[f32; 4]>,
+    pub info: Option<[f32; 4]>,
+    /// Each text box, in order (an empty one has none).
+    pub texts: Vec<Option<[f32; 4]>>,
 }
 
 pub const DEFAULT_SIZE: f32 = 0.07;
@@ -65,6 +82,9 @@ impl Default for Caption {
             shadow: true,
             area: Area::Picture,
             info: crate::camera_info::CameraInfo::default(),
+            offset: [0.0, 0.0],
+            pointers: Vec::new(),
+            texts: Vec::new(),
         }
     }
 }
@@ -80,7 +100,12 @@ impl Caption {
 
     /// The caption alone, on a transparent picture of size `w` x `h`.
     /// `None` when there is nothing to draw.
+    #[cfg(test)]
     pub fn render(&self, w: u32, h: u32) -> Option<RgbaImage> {
+        self.render_text(w, h).map(|(img, _)| img)
+    }
+
+    fn render_text(&self, w: u32, h: u32) -> Option<(RgbaImage, [f32; 4])> {
         let margin = self.margin * h as f32;
         self.render_box(w, h, [0.0, 0.0, w as f32, h as f32], h as f32, margin, false)
     }
@@ -93,31 +118,60 @@ impl Caption {
     /// The caption for a `w` x `h` picture with `border` around it. The
     /// flag is true when it is drawn on the whole output (picture and
     /// border), so it is blended after the border is added.
-    pub fn render_with_border(&self, w: u32, h: u32, border: &crate::border::Border) -> Option<(RgbaImage, bool)> {
+    pub fn render_with_border(
+        &self,
+        w: u32,
+        h: u32,
+        border: &crate::border::Border,
+        crop: crate::crop::CropRect,
+    ) -> Option<(RgbaImage, bool)> {
+        self.overlay(w, h, border, crop).image
+    }
+
+    /// The whole layer: text, camera information and arrows, for a `w` x `h`
+    /// picture cut from the photo at `crop`, with `border` around it.
+    pub fn overlay(&self, w: u32, h: u32, border: &crate::border::Border, crop: crate::crop::CropRect) -> Overlay {
         let text = self.text_with_border(w, h, border);
-        if !self.info.visible() {
-            return text;
-        }
-        // The camera information covers the whole output, border included.
         let [ow, oh, ox, oy] = border.layout(w as f32, h as f32);
+        let photo = [ox, oy, w as f32, h as f32];
+        let to_output = |r: [f32; 4], on_output: bool| if on_output { r } else { [r[0] + ox, r[1] + oy, r[2], r[3]] };
+        let text_rect = text.as_ref().map(|(_, on, r)| to_output(*r, *on));
+        let info_rect = self.info.block(ow.round().max(w as f32), oh.round().max(h as f32), photo);
+        if !self.info.visible() && self.pointers.is_empty() && self.texts.is_empty() {
+            return Overlay { image: text.map(|(img, on, _)| (img, on)), text: text_rect, info: None, texts: Vec::new() };
+        }
+        // Camera information and arrows cover the whole output, border included.
         let (ow_px, oh_px) = ((ow.round() as u32).max(w), (oh.round() as u32).max(h));
         let mut canvas = match text {
-            Some((img, true)) => img,
-            Some((img, false)) => {
+            Some((img, true, _)) => img,
+            Some((img, false, _)) => {
                 let mut c = RgbaImage::new(ow_px, oh_px);
                 image::imageops::replace(&mut c, &img, ox.round() as i64, oy.round() as i64);
                 c
             }
             None => RgbaImage::new(ow_px, oh_px),
         };
-        self.info.draw(&mut canvas, [ox, oy, w as f32, h as f32]);
-        Some((canvas, true))
+        self.info.draw(&mut canvas, photo);
+        let to_px = |p: [f32; 2]| {
+            [ox + (p[0] - crop.x) / crop.w.max(1e-6) * w as f32, oy + (p[1] - crop.y) / crop.h.max(1e-6) * h as f32]
+        };
+        for p in &self.pointers {
+            p.draw(&mut canvas, &to_px);
+        }
+        let (cw, ch) = (canvas.width() as f32, canvas.height() as f32);
+        let mut texts = Vec::new();
+        for t in &self.texts {
+            let c = to_px(t.at);
+            t.draw(&mut canvas, c);
+            texts.push(t.rect(cw, ch, c));
+        }
+        Overlay { image: Some((canvas, true)), text: text_rect, info: info_rect, texts }
     }
 
-    /// The caption text alone (see `render_with_border`).
-    fn text_with_border(&self, w: u32, h: u32, border: &crate::border::Border) -> Option<(RgbaImage, bool)> {
+    /// The caption text alone (see `overlay`), with where it sits.
+    fn text_with_border(&self, w: u32, h: u32, border: &crate::border::Border) -> Option<(RgbaImage, bool, [f32; 4])> {
         if !self.on_border(border) {
-            return self.render(w, h).map(|img| (img, false));
+            return self.render_text(w, h).map(|(img, r)| (img, false, r));
         }
         let [ow, oh, ox, oy] = border.layout(w as f32, h as f32);
         let (ow_px, oh_px) = ((ow.round() as u32).max(w), (oh.round() as u32).max(h));
@@ -127,8 +181,8 @@ impl Caption {
             Place::Middle | Place::Bottom => (oy + h as f32, oh),
         };
         // Left and right text lines up with the picture's edges.
-        let img = self.render_box(ow_px, oh_px, [0.0, y0, ow, y1], h as f32, ox, true)?;
-        Some((img, true))
+        let (img, r) = self.render_box(ow_px, oh_px, [0.0, y0, ow, y1], h as f32, ox, true)?;
+        Some((img, true, r))
     }
 
     /// Draw the caption on a transparent `cw` x `ch` picture, inside the box
@@ -136,7 +190,7 @@ impl Caption {
     /// picture's height); `inset` is the distance from the box's sides for
     /// left and right alignment. With `center` the text is centered top to
     /// bottom in the box whatever the place.
-    fn render_box(&self, cw: u32, ch: u32, zone: [f32; 4], ref_h: f32, inset: f32, center: bool) -> Option<RgbaImage> {
+    fn render_box(&self, cw: u32, ch: u32, zone: [f32; 4], ref_h: f32, inset: f32, center: bool) -> Option<(RgbaImage, [f32; 4])> {
         let (w, h) = (cw, ch);
         if !self.enabled || self.text.trim().is_empty() || w == 0 || h == 0 {
             return None;
@@ -160,6 +214,12 @@ impl Caption {
             }
         };
 
+        // Moved by the offset (dragged on the photo).
+        let base = w.max(h) as f32;
+        let top = top + self.offset[1] * base;
+        let shift = self.offset[0] * base;
+        let (mut left, mut right) = (f32::MAX, f32::MIN);
+
         // Coverage of the letters (0..1) and of the shadow.
         let mut cover = vec![0.0f32; (w * h) as usize];
         for (li, line) in lines.iter().enumerate() {
@@ -177,7 +237,9 @@ impl Caption {
                 Align::Left => zx0 + inset,
                 Align::Center => (zx0 + zx1 - width) / 2.0,
                 Align::Right => zx1 - inset - width,
-            };
+            } + shift;
+            left = left.min(x0);
+            right = right.max(x0 + width);
             let baseline = top + li as f32 * line_h + scaled.ascent();
             let mut x = x0;
             let mut prev = None;
@@ -228,7 +290,7 @@ impl Caption {
                 out.put_pixel(x as u32, y as u32, Rgba([mix(r), mix(g), mix(b), (out_a * 255.0).round() as u8]));
             }
         }
-        Some(out)
+        Some((out, [left, top, (right - left).max(0.0), block_h]))
     }
 }
 
@@ -269,7 +331,7 @@ mod tests {
     fn caption_in_the_border_strip() {
         let border = crate::border::Border::polaroid();
         let c = Caption { enabled: true, text: "Hello".into(), area: Area::Border, size: 0.05, ..Caption::default() };
-        let (o, on_border) = c.render_with_border(400, 400, &border).unwrap();
+        let (o, on_border) = c.render_with_border(400, 400, &border, crate::crop::CropRect::FULL).unwrap();
         assert!(on_border);
         let [ow, oh, _, oy] = border.layout(400.0, 400.0);
         assert_eq!(o.dimensions(), (ow.round() as u32, oh.round() as u32));
@@ -278,7 +340,27 @@ mod tests {
         assert!(!ink_rows.is_empty());
         assert!(*ink_rows.first().unwrap() as f32 > oy + 400.0);
         // Without a border it stays on the picture.
-        let (_, on) = c.render_with_border(400, 400, &crate::border::Border::default()).unwrap();
+        let (_, on) = c.render_with_border(400, 400, &crate::border::Border::default(), crate::crop::CropRect::FULL).unwrap();
         assert!(!on);
+    }
+
+    #[test]
+    fn arrows_follow_the_crop_and_the_text_moves_with_its_offset() {
+        let arrow = crate::pointer::Pointer { from: [0.6, 0.5], to: [0.9, 0.5], bend: 0.0, width: 0.02, ..Default::default() };
+        let c = Caption { pointers: vec![arrow], ..Caption::default() };
+        // The right half of the photo, as a 200 x 200 picture.
+        let crop = crate::crop::CropRect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 };
+        let o = c.overlay(200, 200, &crate::border::Border::default(), crop);
+        let (img, whole) = o.image.unwrap();
+        assert!(whole && img.dimensions() == (200, 200));
+        // 0.75 of the photo is the middle of the picture.
+        assert!(img.get_pixel(100, 100)[3] > 200 && img.get_pixel(100, 150)[3] == 0);
+
+        let text = Caption { enabled: true, text: "Hello".into(), ..Caption::default() };
+        let at = |c: &Caption| c.overlay(400, 200, &crate::border::Border::default(), crate::crop::CropRect::FULL).text.unwrap();
+        let moved = Caption { offset: [0.1, -0.2], ..text.clone() };
+        let (a, b) = (at(&text), at(&moved));
+        // 10% and 20% of the longest side (400 px).
+        assert!((b[0] - a[0] - 40.0).abs() < 1.0 && (b[1] - a[1] + 80.0).abs() < 1.0, "{a:?} {b:?}");
     }
 }

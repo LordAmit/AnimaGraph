@@ -58,7 +58,7 @@ pub fn card(app: &mut StudioApp, ui: &mut egui::Ui) {
             }
         });
         ui.add_enabled_ui(on, |ui| {
-            crate::panels::font_picker_for(app, ui, "info_font", |a| &mut a.caption.info.font);
+            crate::panels::font_picker_for(app, ui, "info_font", |a| &mut a.caption.info.font, true);
         });
     });
 }

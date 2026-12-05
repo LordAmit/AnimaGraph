@@ -1,0 +1,93 @@
+//! The Text tool's floating bar: the picked text box's text and look.
+
+use eframe::egui;
+
+use crate::app::StudioApp;
+use crate::caption::Align;
+use crate::panels::reset_icon;
+use crate::slider::SliderDigits;
+use crate::text_box::TextBox;
+use crate::theme;
+
+pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
+    let Some(i) = app.text_sel.filter(|i| *i < app.caption.texts.len()) else {
+        ui.label(
+            egui::RichText::new("Click on the photo to add text. Click a text to pick it, drag it to move it.")
+                .size(12.5)
+                .color(theme::TEXT_DIM),
+        );
+        return;
+    };
+    let palette = app.palette.clone();
+    let focus = std::mem::take(&mut app.text_focus);
+    let t = &mut app.caption.texts[i];
+    let edit = ui.add(
+        egui::TextEdit::multiline(&mut t.text)
+            .desired_rows(2)
+            .desired_width(width - 12.0)
+            .hint_text("Type here (Return for a new line)"),
+    );
+    if focus {
+        edit.request_focus();
+    }
+    let d = TextBox::default();
+    ui.horizontal(|ui| {
+        row(ui, &mut t.size, d.size, |v| egui::Slider::new(v, 0.005..=0.15).text("Size").percent());
+        ui.checkbox(&mut t.shadow, "Shadow");
+        ui.checkbox(&mut t.chalk, "Chalk").on_hover_text("Grainy and patchy letters, like chalk on a board");
+    });
+    let mut delete = false;
+    ui.horizontal(|ui| {
+        for (a, name) in [(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")] {
+            ui.selectable_value(&mut t.align, a, name);
+        }
+        ui.separator();
+        ui.checkbox(&mut t.background, "Box behind");
+        delete = ui.button("Delete").on_hover_text("Remove this text (or press Delete)").clicked();
+    });
+    ui.horizontal(|ui| {
+        ui.label("Color");
+        let c = &mut app.caption.texts[i].color;
+        crate::panels::color_swatches(ui, c, &palette);
+        ui.color_edit_button_srgb(c).on_hover_text("Any color");
+        ui.separator();
+        crate::panels::font_picker_for(
+            app,
+            ui,
+            "text_box_font",
+            |a| {
+                let i = a.text_sel.unwrap_or(0);
+                &mut a.caption.texts[i].font
+            },
+            false,
+        );
+    });
+    let t = &mut app.caption.texts[i];
+    if t.background {
+        ui.horizontal(|ui| {
+            ui.label("Box");
+            crate::panels::color_swatches(ui, &mut t.fill, &palette);
+            ui.color_edit_button_srgb(&mut t.fill).on_hover_text("Any color");
+            row(ui, &mut t.corners, d.corners, |v| egui::Slider::new(v, 0.0..=0.5).text("Corners").percent());
+        });
+        ui.horizontal(|ui| {
+            row(ui, &mut t.fill_opacity, d.fill_opacity, |v| egui::Slider::new(v, 0.0..=1.0).text("Opacity").percent());
+            row(ui, &mut t.padding, d.padding, |v| egui::Slider::new(v, 0.0..=2.0).text("Padding").two_digits());
+        });
+    }
+    if delete {
+        app.caption.texts.remove(i);
+        app.text_sel = None;
+    }
+}
+
+/// A slider with a reset button after it.
+fn row(ui: &mut egui::Ui, value: &mut f32, default: f32, slider: impl FnOnce(&mut f32) -> egui::Slider<'_>) {
+    ui.horizontal(|ui| {
+        crate::slider::steady(ui);
+        ui.add(slider(value));
+        if reset_icon(ui, *value == default) {
+            *value = default;
+        }
+    });
+}

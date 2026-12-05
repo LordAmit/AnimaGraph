@@ -138,15 +138,19 @@ impl CameraInfo {
         out
     }
 
-    /// Draw onto `out` (the finished picture, border included), where the
-    /// photo itself sits at `photo` (x, y, width, height).
-    pub fn draw(&self, out: &mut RgbaImage, photo: [f32; 4]) {
+    /// Where the block goes on a finished picture `ow` x `oh` with the photo
+    /// at `photo`: x, y, width, height. `None` when nothing is drawn.
+    pub fn block(&self, ow: f32, oh: f32, photo: [f32; 4]) -> Option<[f32; 4]> {
         if !self.visible() {
-            return;
+            return None;
         }
-        let Some(bytes) = crate::fonts::font_bytes(&self.font) else { return };
-        let Ok(font) = FontRef::try_from_slice(&bytes) else { return };
-        let (ow, oh) = (out.width() as f32, out.height() as f32);
+        let bytes = crate::fonts::font_bytes(&self.font)?;
+        let font = FontRef::try_from_slice(&bytes).ok()?;
+        let l = self.layout(&font, ow, oh, photo);
+        Some([l.x0, l.top, l.block_w, l.block_h])
+    }
+
+    fn layout(&self, font: &FontRef, ow: f32, oh: f32, photo: [f32; 4]) -> Layout {
         let base = ow.max(oh);
         let px = (self.size * base).max(4.0);
         let small = px * 0.6;
@@ -161,15 +165,15 @@ impl CameraInfo {
             .items
             .iter()
             .map(|i| {
-                let v = width(&font, px, &i.value);
-                let l = if self.labels { width(&font, small, i.label) } else { 0.0 };
+                let v = width(font, px, &i.value);
+                let l = if self.labels { width(font, small, i.label) } else { 0.0 };
                 v.max(l) + 2.0 * pad
             })
             .collect();
         let (block_w, block_h) = if boxes {
             (widths.iter().sum::<f32>() + gap * (widths.len().saturating_sub(1)) as f32, box_h)
         } else {
-            (width(&font, px, &line), px * 1.3)
+            (width(font, px, &line), px * 1.3)
         };
 
         // Where: in a border strip that is deep enough, otherwise just
@@ -193,6 +197,19 @@ impl CameraInfo {
         };
         let x0 = x0 + self.offset[0] * base;
         let top = cy - block_h / 2.0 + self.offset[1] * base;
+        Layout { base, px, small, boxes, box_h, gap, widths, line, x0, top, block_w, block_h }
+    }
+
+    /// Draw onto `out` (the finished picture, border included), where the
+    /// photo itself sits at `photo` (x, y, width, height).
+    pub fn draw(&self, out: &mut RgbaImage, photo: [f32; 4]) {
+        if !self.visible() {
+            return;
+        }
+        let Some(bytes) = crate::fonts::font_bytes(&self.font) else { return };
+        let Ok(font) = FontRef::try_from_slice(&bytes) else { return };
+        let (ow, oh) = (out.width() as f32, out.height() as f32);
+        let Layout { base, px, small, boxes, box_h, gap, widths, line, x0, top, block_h, .. } = self.layout(&font, ow, oh, photo);
 
         let ink = self.color;
         if boxes {
@@ -222,8 +239,24 @@ impl CameraInfo {
     }
 }
 
+/// Sizes and place of the block on the picture.
+struct Layout {
+    base: f32,
+    px: f32,
+    small: f32,
+    boxes: bool,
+    box_h: f32,
+    gap: f32,
+    widths: Vec<f32>,
+    line: String,
+    x0: f32,
+    top: f32,
+    block_w: f32,
+    block_h: f32,
+}
+
 /// Width of `s` at `px` letter height.
-fn width(font: &FontRef, px: f32, s: &str) -> f32 {
+pub(crate) fn width(font: &FontRef, px: f32, s: &str) -> f32 {
     let scaled = font.as_scaled(PxScale::from(px));
     let mut w = 0.0;
     let mut prev = None;
@@ -239,7 +272,7 @@ fn width(font: &FontRef, px: f32, s: &str) -> f32 {
 }
 
 /// Paint `color` over a pixel with coverage `a` (0..1).
-fn paint(out: &mut RgbaImage, x: i64, y: i64, color: [u8; 3], a: f32) {
+pub(crate) fn paint(out: &mut RgbaImage, x: i64, y: i64, color: [u8; 3], a: f32) {
     if a <= 0.0 || x < 0 || y < 0 || x >= out.width() as i64 || y >= out.height() as i64 {
         return;
     }
@@ -258,7 +291,7 @@ fn paint(out: &mut RgbaImage, x: i64, y: i64, color: [u8; 3], a: f32) {
 
 /// Text with its baseline at `baseline`, starting at `x`.
 #[allow(clippy::too_many_arguments)]
-fn text(out: &mut RgbaImage, font: &FontRef, px: f32, s: &str, x: f32, baseline: f32, color: [u8; 3], alpha: f32) {
+pub(crate) fn text(out: &mut RgbaImage, font: &FontRef, px: f32, s: &str, x: f32, baseline: f32, color: [u8; 3], alpha: f32) {
     let scaled = font.as_scaled(PxScale::from(px));
     let mut pen = x;
     let mut prev = None;

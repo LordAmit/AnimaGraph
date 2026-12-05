@@ -26,6 +26,10 @@ pub enum Tool {
     Rect,
     Crop,
     Hand,
+    /// Drawn arrows on the photo, and moving the caption.
+    Note,
+    /// Text boxes on the photo.
+    Text,
 }
 
 /// Default values of the adjustable settings (used by the reset buttons).
@@ -175,6 +179,20 @@ pub struct StudioApp {
     /// Caption on the output, its preview texture and the fonts to choose from.
     pub caption: crate::caption::Caption,
     pub caption_tex: Option<TextureHandle>,
+    /// Where the caption text and the camera information sit on the caption
+    /// layer, as fractions of it (for dragging them).
+    pub caption_rects: [Option<[f32; 4]>; 2],
+    /// Where each text box sits on the caption layer, as fractions of it.
+    pub text_rects: Vec<Option<[f32; 4]>>,
+    /// The selected text box, a drag moving it (last pointer position, photo
+    /// fractions), and whether its text field should take the keyboard.
+    pub text_sel: Option<usize>,
+    pub text_drag: Option<[f32; 2]>,
+    pub text_focus: bool,
+    /// The arrows tool: selected arrow, the drag going on, the look of new arrows.
+    pub note_sel: Option<usize>,
+    pub note_drag: Option<crate::note_canvas::Drag>,
+    pub note_style: crate::pointer::Pointer,
     /// The caption preview covers the whole output (it sits in the border).
     pub caption_on_border: bool,
     caption_key: String,
@@ -201,6 +219,8 @@ pub struct StudioApp {
     pub show_hints: bool,
     pub zoom: f32,
     pub pan: egui::Vec2,
+    /// A drag that started outside the picture: it moves the view, whatever the tool.
+    pub pan_outside: bool,
     pub stroke_last: Option<[f32; 2]>,
     pub arrow_start: Option<[f32; 2]>,
     pub rect_start: Option<[f32; 2]>,
@@ -376,6 +396,14 @@ impl StudioApp {
             prefs_saved: crate::settings::Prefs::default(),
             caption: crate::caption::Caption::default(),
             caption_tex: None,
+            caption_rects: [None, None],
+            text_rects: Vec::new(),
+            text_sel: None,
+            text_drag: None,
+            text_focus: false,
+            note_sel: None,
+            note_drag: None,
+            note_style: crate::pointer::Pointer::default(),
             caption_on_border: false,
             caption_key: String::new(),
             fonts_added: crate::fonts::added_fonts(),
@@ -396,6 +424,7 @@ impl StudioApp {
             show_hints: true,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
+            pan_outside: false,
             stroke_last: None,
             arrow_start: None,
             rect_start: None,
@@ -1392,7 +1421,9 @@ impl StudioApp {
 
     pub fn rotate_current(&mut self, ctx: &egui::Context, clockwise: bool) {
         let Some(scene) = &mut self.scene else { return };
+        let before = scene.quarter_turns;
         scene.rotate(clockwise);
+        self.turn_pointers(before);
         self.after_turn(ctx);
         self.status = format!("Rotated {}.", if clockwise { "right" } else { "left" });
     }
@@ -1409,14 +1440,34 @@ impl StudioApp {
     /// Undo the last step of the current file (painting, arrows, crop, rotation).
     pub fn undo(&mut self, ctx: &egui::Context) {
         let Some(scene) = &mut self.scene else { return };
+        let before = scene.quarter_turns;
         let turned = scene.undo();
+        self.turn_pointers(before);
         self.after_undo_redo(ctx, turned);
     }
 
     pub fn redo(&mut self, ctx: &egui::Context) {
         let Some(scene) = &mut self.scene else { return };
+        let before = scene.quarter_turns;
         let turned = scene.redo();
+        self.turn_pointers(before);
         self.after_undo_redo(ctx, turned);
+    }
+
+    /// Turn the drawn arrows as far as the photo turned since `before`
+    /// quarter turns.
+    fn turn_pointers(&mut self, before: u8) {
+        let Some(after) = self.scene.as_ref().map(|s| s.quarter_turns) else { return };
+        for _ in 0..(after + 4 - before) % 4 {
+            for a in &mut self.caption.pointers {
+                for p in [&mut a.from, &mut a.to] {
+                    *p = [1.0 - p[1], p[0]];
+                }
+            }
+            for t in &mut self.caption.texts {
+                t.at = [1.0 - t.at[1], t.at[0]];
+            }
+        }
     }
 
     fn after_undo_redo(&mut self, ctx: &egui::Context, turned: bool) {
@@ -1976,7 +2027,13 @@ impl StudioApp {
         }
         let delete = ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
         if delete {
-            if let Some(i) = self.active_clip {
+            if let Some(i) = self.note_sel.filter(|i| self.tool == Tool::Note && *i < self.caption.pointers.len()) {
+                self.caption.pointers.remove(i);
+                self.note_sel = None;
+            } else if let Some(i) = self.text_sel.filter(|i| self.tool == Tool::Text && *i < self.caption.texts.len()) {
+                self.caption.texts.remove(i);
+                self.text_sel = None;
+            } else if let Some(i) = self.active_clip {
                 self.delete_clip(i);
             }
         }
@@ -1995,6 +2052,8 @@ impl StudioApp {
                     (egui::Key::C, i.key_pressed(egui::Key::C) && !cmd),
                     (egui::Key::H, i.key_pressed(egui::Key::H)),
                     (egui::Key::V, i.key_pressed(egui::Key::V) && !cmd),
+                    (egui::Key::N, i.key_pressed(egui::Key::N) && !cmd),
+                    (egui::Key::T, i.key_pressed(egui::Key::T) && !cmd),
                     (egui::Key::Space, i.key_pressed(egui::Key::Space)),
                     (egui::Key::Tab, i.key_pressed(egui::Key::Tab)),
                 ],
@@ -2019,6 +2078,8 @@ impl StudioApp {
                 egui::Key::C => self.pick_tool(Tool::Crop),
                 egui::Key::H => self.pick_tool(Tool::Hand),
                 egui::Key::V => self.pick_tool(Tool::Select),
+                egui::Key::N => self.pick_tool(Tool::Note),
+                egui::Key::T => self.pick_tool(Tool::Text),
                 egui::Key::Space => self.playing = !self.playing,
                 egui::Key::Tab => self.toggle_view(),
                 _ => {}
@@ -2102,7 +2163,15 @@ impl StudioApp {
         } else {
             self.caption.clone()
         };
-        let rendered = shown.render_with_border(w, h, &self.border);
+        let layer = shown.overlay(w, h, &self.border, scene.crop);
+        let rendered = layer.image;
+        let size = rendered.as_ref().map(|(img, _)| (img.width() as f32, img.height() as f32));
+        let frac = |r: Option<[f32; 4]>| match (r, size) {
+            (Some([x, y, w, h]), Some((iw, ih))) => Some([x / iw, y / ih, w / iw, h / ih]),
+            _ => None,
+        };
+        self.caption_rects = [frac(layer.text), frac(layer.info)];
+        self.text_rects = layer.texts.iter().map(|r| frac(*r)).collect();
         self.caption_on_border = rendered.as_ref().is_some_and(|r| r.1);
         self.caption_tex = rendered.map(|(img, _)| {
             let c = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
@@ -2200,7 +2269,7 @@ fn caption_overlay(
     border: &crate::border::Border,
 ) -> Option<(RgbaImage, bool)> {
     let [_, _, w, h] = crop.pixels(full.width(), full.height());
-    caption.render_with_border(w, h, border)
+    caption.render_with_border(w, h, border, crop)
 }
 
 /// Crop, caption and border: the last steps before saving a frame. A

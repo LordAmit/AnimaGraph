@@ -2125,11 +2125,21 @@ impl StudioApp {
     }
 
     pub fn panel_visible(&self, key: &str) -> bool {
-        !self.prefs.hidden.contains(key)
+        if crate::settings::OFF_UNTIL_SHOWN.contains(&key) {
+            self.prefs.shown.contains(key)
+        } else {
+            !self.prefs.hidden.contains(key)
+        }
     }
 
     pub fn set_panel_visible(&mut self, key: &str, visible: bool) {
-        if visible {
+        if crate::settings::OFF_UNTIL_SHOWN.contains(&key) {
+            if visible {
+                self.prefs.shown.insert(key.to_string());
+            } else {
+                self.prefs.shown.remove(key);
+            }
+        } else if visible {
             self.prefs.hidden.remove(key);
         } else {
             self.prefs.hidden.insert(key.to_string());

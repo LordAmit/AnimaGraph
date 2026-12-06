@@ -8,6 +8,8 @@ use std::path::PathBuf;
 pub struct Prefs {
     /// Panels switched off in the View menu.
     pub hidden: BTreeSet<String>,
+    /// Panels that start hidden (see `OFF_UNTIL_SHOWN`) and were switched on.
+    pub shown: BTreeSet<String>,
     /// Panels folded to their title.
     pub collapsed: BTreeSet<String>,
     /// Path of the last caption font, empty for the built-in one.
@@ -40,6 +42,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             hidden: BTreeSet::new(),
+            shown: BTreeSet::new(),
             collapsed: BTreeSet::new(),
             caption_font: String::new(),
             still_view: crate::scene::WORK_SIZE,
@@ -51,6 +54,9 @@ impl Default for Prefs {
         }
     }
 }
+
+/// Panels hidden until switched on in the View menu.
+pub const OFF_UNTIL_SHOWN: [&str; 1] = ["results"];
 
 fn file() -> PathBuf {
     crate::fonts::data_dir().join("settings.txt")
@@ -72,6 +78,7 @@ impl Prefs {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k.trim() {
                 "hidden" => p.hidden = parse_set(v),
+                "shown" => p.shown = parse_set(v),
                 "collapsed" => p.collapsed = parse_set(v),
                 "caption_font" => p.caption_font = v.trim().to_string(),
                 "convert_log" => p.convert_log = v.trim() != "0",
@@ -97,8 +104,9 @@ impl Prefs {
     pub fn to_text(&self) -> String {
         let join = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(",");
         format!(
-            "hidden={}\ncollapsed={}\ncaption_font={}\nstill_view={}\nconvert_log={}\nmcp_folders={}\nmcp_live={}\nkeep_exif={}\nkeep_location={}\n",
+            "hidden={}\nshown={}\ncollapsed={}\ncaption_font={}\nstill_view={}\nconvert_log={}\nmcp_folders={}\nmcp_live={}\nkeep_exif={}\nkeep_location={}\n",
             join(&self.hidden),
+            join(&self.shown),
             join(&self.collapsed),
             self.caption_font,
             self.still_view,
@@ -127,6 +135,7 @@ mod tests {
     fn round_trip() {
         let mut p = Prefs::default();
         p.hidden.insert("look".into());
+        p.shown.insert("results".into());
         p.collapsed.insert("border".into());
         p.collapsed.insert("motion".into());
         p.caption_font = "/x/y.ttf".into();

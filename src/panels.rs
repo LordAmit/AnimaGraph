@@ -238,6 +238,7 @@ fn view_menu(app: &mut StudioApp, ui: &mut egui::Ui) {
         ui.separator();
         if ui.button("Show everything").clicked() {
             app.prefs.hidden.clear();
+            app.prefs.shown.extend(crate::settings::OFF_UNTIL_SHOWN.iter().map(|k| k.to_string()));
         }
         if ui.button("Unfold all panels").clicked() {
             app.prefs.collapsed.clear();

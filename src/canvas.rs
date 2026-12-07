@@ -450,6 +450,16 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             egui::CursorIcon::Grab
         });
     }
+    // Off the picture a drag moves the view with any tool, so show the hand.
+    if app.picking.is_none() {
+        let panning = pan_outside || middle_drag || (space_held && response.dragged());
+        let off_picture = !response.dragged() && response.hover_pos().is_some_and(|p| !out_rect.expand(14.0).contains(p));
+        if panning {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if off_picture || (space_held && response.hovered()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+    }
 
     tool_rail(app, ui, area);
     view_switch(app, ui, area);

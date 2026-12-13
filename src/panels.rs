@@ -71,8 +71,9 @@ macro_rules! with_reset {
         let mut changed = false;
         $ui.horizontal(|ui| {
             crate::slider::steady(ui);
-            changed = ui.add($slider).changed();
-            if reset_icon(ui, $val == $def) {
+            let r = ui.add($slider);
+            changed = r.changed();
+            if reset_icon(ui, $val == $def) || crate::slider::double_clicked(ui, &r) {
                 $val = $def;
                 changed = true;
             }
@@ -1801,10 +1802,12 @@ fn straighten_row(app: &mut StudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         crate::slider::steady(ui);
+        // Room for "-44.125°".
+        ui.spacing_mut().interact_size.x = 74.0;
         let r = ui
             .add_enabled(
                 !app.busy(),
-                egui::Slider::new(&mut deg, -45.0..=45.0).text("Straighten").suffix("°").two_digits(),
+                egui::Slider::new(&mut deg, -45.0..=45.0).text("Straighten").suffix("°").three_digits(),
             )
             .on_hover_text(
                 "Turn the picture by any angle (right is clockwise). It is zoomed in slightly so no \
@@ -1817,24 +1820,26 @@ fn straighten_row(app: &mut StudioApp, ui: &mut egui::Ui) {
         if r.drag_stopped() {
             app.finish_angle(&ctx);
         }
-        if reset_icon(ui, current == 0.0) {
+        if reset_icon(ui, current == 0.0) || (crate::slider::double_clicked(ui, &r) && current != 0.0) {
             app.set_angle(&ctx, 0.0, false);
         }
     });
-    // Fine steps: 0.1°, or 0.01° with Shift.
+    // Fine steps: 0.1°, 0.01° with Shift, 0.001° with Option (Alt).
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(egui::RichText::new("Fine").size(12.0).color(theme::TEXT_DIM));
-        let fine = ui.input(|i| i.modifiers.shift);
+        let mods = ui.input(|i| i.modifiers);
         for (text, step) in [("−0.1°", -0.1f32), ("+0.1°", 0.1)] {
             let b = egui::Button::new(egui::RichText::new(text).size(12.0)).min_size(Vec2::new(46.0, 24.0));
             let clicked = ui
                 .add_enabled(!app.busy() && app.scene.is_some(), b)
-                .on_hover_text("Turn by 0.1° (with Shift: 0.01°). You can also type an angle such as 1.25 in the box above.")
+                .on_hover_text(
+                    "Turn by 0.1° (with Shift: 0.01°, with Option/Alt: 0.001°). You can also type an angle such as 1.125 in the box above.",
+                )
                 .clicked();
             if clicked {
-                let step = if fine { step / 10.0 } else { step };
-                let next = (((current + step) * 100.0).round() / 100.0).clamp(-45.0, 45.0);
+                let step = if mods.alt { step / 100.0 } else if mods.shift { step / 10.0 } else { step };
+                let next = (((current + step) * 1000.0).round() / 1000.0).clamp(-45.0, 45.0);
                 app.set_angle(&ctx, next, false);
             }
         }
@@ -2116,7 +2121,7 @@ fn polaroid_controls(app: &mut StudioApp, ui: &mut egui::Ui) {
             b.target = None;
         }
         let is_default = b.target.is_none() && b.bottom == crate::border::POLAROID_BOTTOM;
-        if reset_icon(ui, is_default) {
+        if reset_icon(ui, is_default) || crate::slider::double_clicked(ui, &r) {
             b.bottom = crate::border::POLAROID_BOTTOM;
             b.target = None;
         }

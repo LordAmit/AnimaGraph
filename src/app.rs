@@ -190,6 +190,10 @@ pub struct StudioApp {
     pub text_drag: Option<[f32; 2]>,
     /// The picked text box is being turned by its handle.
     pub text_turn: bool,
+    /// Shift-dragging a slider moves it slower.
+    fine_drag: crate::fine_drag::FineDrag,
+    /// Widgets where a drag works on the photo (not slowed by Shift).
+    pub photo_drag_ids: Vec<egui::Id>,
     pub text_focus: bool,
     /// The arrows tool: selected arrow, the drag going on, the look of new arrows.
     pub note_sel: Option<usize>,
@@ -403,6 +407,8 @@ impl StudioApp {
             text_sel: None,
             text_drag: None,
             text_turn: false,
+            fine_drag: Default::default(),
+            photo_drag_ids: Vec::new(),
             text_focus: false,
             note_sel: None,
             note_drag: None,
@@ -1180,7 +1186,7 @@ impl StudioApp {
             self.refresh_photo_texture(ctx);
         }
         self.refresh_thumbnail();
-        let signed = |v: f32| format!("{}{}", if v > 0.0 { "+" } else { "" }, crate::slider::text(v as f64));
+        let signed = |v: f32| format!("{}{}", if v > 0.0 { "+" } else { "" }, crate::slider::digits(v as f64, 3));
         self.status = if from.is_some_and(|f| f.angle == now.angle) {
             if now.vertical == 0.0 && now.horizontal == 0.0 {
                 "Perspective off.".into()
@@ -2369,8 +2375,16 @@ pub(crate) fn open_upright(path: &std::path::Path) -> image::ImageResult<image::
 }
 
 impl eframe::App for StudioApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        #[allow(deprecated)]
+        let dragged = ctx.dragged_id();
+        let slows = dragged.is_some_and(|id| !self.photo_drag_ids.contains(&id));
+        self.fine_drag.filter(raw_input, slows);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.photo_drag_ids.clear();
         self.poll_task(&ctx);
         self.handle_dropped_files(&ctx);
         crate::mcp_live::handle_requests(self, &ctx);

@@ -94,8 +94,8 @@ fn contents(app: &mut StudioApp, ui: &mut egui::Ui) {
 fn row(ui: &mut egui::Ui, value: &mut f32, default: f32, slider: impl FnOnce(&mut f32) -> egui::Slider<'_>) {
     ui.horizontal(|ui| {
         crate::slider::steady(ui);
-        ui.add(slider(value));
-        if reset_icon(ui, *value == default) {
+        let r = ui.add(slider(value));
+        if reset_icon(ui, *value == default) || crate::slider::double_clicked(ui, &r) {
             *value = default;
         }
     });

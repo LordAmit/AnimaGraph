@@ -11,6 +11,7 @@ use crate::theme;
 
 pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    app.photo_drag_ids.push(response.id);
     let area = response.rect;
     draw_dot_grid(&painter, area);
 

@@ -1,5 +1,5 @@
 //! How slider values are shown and typed: up to two digits after the decimal
-//! point. Only the text is rounded; a value that is not touched (from a
+//! point (three for angles). Only the text is rounded; a value that is not touched (from a
 //! preset, for example) keeps its full precision.
 
 use eframe::egui::{self, Slider};
@@ -9,6 +9,9 @@ pub trait SliderDigits: Sized {
     fn two_digits(self) -> Self {
         self.two_digits_of(1.0)
     }
+
+    /// Shown as it is stored, with up to three digits (angles).
+    fn three_digits(self) -> Self;
 
     /// A fraction shown in percent.
     fn percent(self) -> Self;
@@ -21,6 +24,10 @@ pub trait SliderDigits: Sized {
 }
 
 impl SliderDigits for Slider<'_> {
+    fn three_digits(self) -> Self {
+        self.custom_formatter(|v, _| digits(v, 3)).custom_parser(|t| number(t).map(|v| (v * 1000.0).round() / 1000.0))
+    }
+
     fn percent(self) -> Self {
         self.two_digits_of(100.0).suffix("%")
     }
@@ -37,6 +44,19 @@ impl SliderDigits for Slider<'_> {
     }
 }
 
+/// The slider's bar (not its number box) was double-clicked: put it back
+/// to its default, the same as its reset button.
+/// (A slider only listens for drags, so the double-click is read from the
+/// pointer.)
+pub fn double_clicked(ui: &egui::Ui, r: &egui::Response) -> bool {
+    if !r.enabled() {
+        return false;
+    }
+    let (double, at) = ui.input(|i| (i.pointer.button_double_clicked(egui::PointerButton::Primary), i.pointer.interact_pos()));
+    let bar = egui::Rect::from_min_max(r.rect.min, egui::pos2(r.rect.left() + ui.spacing().slider_width + ui.spacing().interact_size.y / 2.0, r.rect.bottom()));
+    double && at.is_some_and(|p| bar.contains(p)) && ui.ctx().layer_id_at(at.unwrap_or_default()) == Some(r.layer_id)
+}
+
 /// Make a row's number boxes wide enough for "-99.99", so the label after
 /// them stays in place while the number changes.
 pub fn steady(ui: &mut egui::Ui) {
@@ -45,7 +65,12 @@ pub fn steady(ui: &mut egui::Ui) {
 
 /// At most two digits after the point, without zeros at the end.
 pub fn text(v: f64) -> String {
-    let t = format!("{v:.2}");
+    digits(v, 2)
+}
+
+/// At most `n` digits after the point, without zeros at the end.
+pub fn digits(v: f64, n: usize) -> String {
+    let t = format!("{v:.n$}");
     let t = t.trim_end_matches('0').trim_end_matches('.');
     if t == "-0" { "0".into() } else { t.into() }
 }
@@ -71,6 +96,16 @@ mod tests {
         for (v, t) in [(0.0, "0"), (12.0, "12"), (12.5, "12.5"), (12.346, "12.35"), (-0.001, "0"), (-7.25, "-7.25"), (100.0, "100"), (0.05, "0.05")] {
             assert_eq!(text(v), t);
         }
+    }
+
+    #[test]
+    fn angles_keep_three_digits() {
+        for (v, t) in [(1.2346, "1.235"),(-0.125, "-0.125"), (12.5, "12.5"), (-0.0001, "0")] {
+            assert_eq!(digits(v, 3), t);
+        }
+        let mut v = 0.0f32;
+        type_into("1.125", &mut |ui| ui.add(Slider::new(&mut v, -45.0..=45.0).three_digits()).rect);
+        assert!((v - 1.125).abs() < 1e-6, "{v}");
     }
 
     #[test]
@@ -150,5 +185,50 @@ mod tests {
             frame(&ctx, vec![], &mut |ui| drop(ui.add(Slider::new(&mut v, -1.0..=1.0).two_digits_of(100.0))));
         }
         assert_eq!(v, 0.123_456_78);
+    }
+
+    /// Double-click a 0..100 slider set to 30, on its bar or on its number
+    /// box, resetting it to 0 the way the panels do; returns where it ends.
+    fn double_click(on_bar: bool) -> f32 {
+        use egui::{Event, Modifiers, PointerButton, vec2};
+        let ctx = egui::Context::default();
+        let mut v = 30.0f32;
+        let mut rect = egui::Rect::NOTHING;
+        let mut t = 0.0;
+        let mut step = |events: Vec<Event>, v: &mut f32, rect: &mut egui::Rect| {
+            t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 200.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = ui.add(Slider::new(v, 0.0..=100.0));
+                if double_clicked(ui, &r) {
+                    *v = 0.0;
+                }
+                *rect = r.rect;
+            });
+            out.textures_delta.clear();
+        };
+        step(vec![], &mut v, &mut rect);
+        step(vec![], &mut v, &mut rect);
+        let w = ctx.global_style().spacing.slider_width;
+        let pos = rect.left_center() + vec2(if on_bar { w * 0.8 } else { w + 20.0 }, 0.0);
+        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        step(vec![Event::PointerMoved(pos)], &mut v, &mut rect);
+        for pressed in [true, false, true, false] {
+            step(vec![button(pressed)], &mut v, &mut rect);
+        }
+        step(vec![], &mut v, &mut rect);
+        v
+    }
+
+    #[test]
+    fn double_clicking_the_bar_puts_the_slider_back() {
+        assert_eq!(double_click(true), 0.0);
+        // Double-clicking the number box is for typing, not resetting.
+        assert_eq!(double_click(false), 30.0);
     }
 }

@@ -197,8 +197,8 @@ fn selected_mask(app: &mut StudioApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         crate::slider::steady(ui);
         let was_zero = l.exposure == 0.0;
-        ui.add(egui::Slider::new(&mut l.exposure, -2.0..=2.0).text("Exposure").two_digits());
-        if reset_icon(ui, was_zero) {
+        let r = ui.add(egui::Slider::new(&mut l.exposure, -2.0..=2.0).text("Exposure").two_digits());
+        if reset_icon(ui, was_zero) || crate::slider::double_clicked(ui, &r) {
             l.exposure = 0.0;
         }
     });
@@ -207,8 +207,8 @@ fn selected_mask(app: &mut StudioApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 crate::slider::steady(ui);
                 let was_zero = l.$field == 0.0;
-                ui.add(pct(&mut l.$field, $lo, $hi, $name, $scale));
-                if reset_icon(ui, was_zero) {
+                let r = ui.add(pct(&mut l.$field, $lo, $hi, $name, $scale));
+                if reset_icon(ui, was_zero) || crate::slider::double_clicked(ui, &r) {
                     l.$field = 0.0;
                 }
             });

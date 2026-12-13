@@ -41,7 +41,7 @@ pub fn section(app: &mut StudioApp, ui: &mut egui::Ui) {
             if r.drag_stopped() {
                 app.finish_angle(&ctx);
             }
-            if reset_icon(ui, *field(&mut current.clone()) == 0.0) {
+            if reset_icon(ui, *field(&mut current.clone()) == 0.0) || crate::slider::double_clicked(ui, &r) {
                 let mut zero = current;
                 *field(&mut zero) = 0.0;
                 app.set_warp(&ctx, zero, false);

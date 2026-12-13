@@ -44,6 +44,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
         .collect();
 
     let response = ui.interact(area, egui::Id::unique("layout_canvas"), Sense::click_and_drag());
+    app.photo_drag_ids.push(response.id);
     let pointer = response.hover_pos();
     let under = |p: Pos2| boxes.iter().position(|b| b.contains(p));
     let hovered = pointer.and_then(under);

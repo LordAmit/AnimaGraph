@@ -91,7 +91,7 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
                     a = (a / 15.0).round() * 15.0;
                 }
                 if let Some(t) = app.caption.texts.get_mut(i) {
-                    t.angle = (a * 100.0).round() / 100.0;
+                    t.angle = (a * 1000.0).round() / 1000.0;
                 }
             }
         }

@@ -40,7 +40,7 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
         egui::Slider::new(v, -180.0..=180.0)
             .text("Angle")
             .suffix("°")
-            .two_digits()
+            .three_digits()
     })
     .on_hover_text("Turn the text. You can also drag the round handle above it; hold Shift for steps of 15°.");
     let mut delete = false;
@@ -93,7 +93,7 @@ fn row(ui: &mut egui::Ui, value: &mut f32, default: f32, slider: impl FnOnce(&mu
     ui.horizontal(|ui| {
         crate::slider::steady(ui);
         let r = ui.add(slider(value));
-        if reset_icon(ui, *value == default) {
+        if reset_icon(ui, *value == default) || crate::slider::double_clicked(ui, &r) {
             *value = default;
         }
         r

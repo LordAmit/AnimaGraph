@@ -42,6 +42,7 @@ mod export;
 mod export_panel;
 mod export_size;
 mod file_order;
+mod fine_drag;
 mod perspective;
 mod perspective_panel;
 mod file_selection;

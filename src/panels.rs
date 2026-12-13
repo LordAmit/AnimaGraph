@@ -32,7 +32,7 @@ pub(crate) fn is_open(app: &StudioApp, key: &str) -> bool {
 }
 
 /// Every panel the View menu can show or hide: (key, name).
-pub const PANELS: [(&str, &str); 19] = [
+pub const PANELS: [(&str, &str); 20] = [
     ("scope", "Vectorscope"),
     ("region", "Moving region / selected area"),
     ("motion", "Motion"),
@@ -47,6 +47,7 @@ pub const PANELS: [(&str, &str); 19] = [
     ("adj_light", "Light"),
     ("adj_color", "Color"),
     ("adj_effects", "Effects"),
+    ("adj_perspective", "Perspective"),
     ("adj_curve", "Tone curve"),
     ("adj_hsl", "HSL / Color"),
     ("adj_grade", "Color grading"),
@@ -1470,6 +1471,10 @@ pub fn adjust_card(app: &mut StudioApp, ui: &mut egui::Ui) {
             with_reset!(ui, l.grain_size, DEFAULT_GRAIN_SIZE, egui::Slider::new(&mut l.grain_size, 1.0..=4.0).text("Size").two_digits());
             with_reset!(ui, l.grain_rough, DEFAULT_GRAIN_ROUGH, pct(&mut l.grain_rough, 0.0, 1.0, "Roughness", 100.0));
         });
+    });
+
+    edit_section(app, ui, "adj_perspective", "Perspective", &mut |app: &mut StudioApp, ui: &mut egui::Ui| {
+        crate::perspective_panel::section(app, ui);
     });
 
     edit_section(app, ui, "adj_curve", "Tone curve", &mut |app: &mut StudioApp, ui: &mut egui::Ui| {

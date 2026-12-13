@@ -286,7 +286,7 @@ pub struct StudioApp {
     /// The look at the last undo step, with the file it belongs to.
     look_committed: Option<(u64, Look)>,
     /// Straighten angle when the current change started (for undo).
-    angle_from: Option<f32>,
+    angle_from: Option<crate::perspective::Warp>,
     /// The straighten slider is being dragged: the canvas shows a grid.
     pub straightening: bool,
     /// The layout of several files (one per session), whether the canvas
@@ -744,7 +744,7 @@ impl StudioApp {
     pub fn apply_framing_to_targets(&mut self) {
         self.save_edits_to_scene();
         let Some(src) = &self.scene else { return };
-        let (crop, aspect, crop_applied, angle) = (src.crop, src.aspect, src.crop_applied, src.angle);
+        let (crop, aspect, crop_applied, warp) = (src.crop, src.aspect, src.crop_applied, src.warp());
         let src_size = (src.full.width(), src.full.height());
         let (border, caption) = (self.border, self.caption.clone());
         let targets = self.apply_targets();
@@ -757,8 +757,8 @@ impl StudioApp {
             s.crop = if (w, h) == src_size { crop } else { crop.with_aspect(aspect, w, h) };
             s.aspect = aspect;
             s.crop_applied = crop_applied && !s.crop.is_full();
-            if (s.angle - angle).abs() > 1e-4 {
-                s.set_angle(angle, false);
+            if s.warp() != warp {
+                s.set_warp(warp, false);
                 let thumb = crate::scene::downscale(&s.work, 160);
                 let c = egui::ColorImage::from_rgba_unmultiplied([thumb.width() as usize, thumb.height() as usize], thumb.as_raw());
                 entry.thumb.set(c, TextureOptions::LINEAR);
@@ -766,7 +766,7 @@ impl StudioApp {
         }
         let n = targets.len();
         self.status = format!(
-            "Applied this file's crop, straightening, border and caption to {n} other file{}.",
+            "Applied this file's crop, straightening, perspective, border and caption to {n} other file{}.",
             if n == 1 { "" } else { "s" }
         );
     }
@@ -1143,11 +1143,18 @@ impl StudioApp {
     /// slider is dragged) only the editing copy is redrawn; `finish_angle`
     /// completes it and records one undo step.
     pub fn set_angle(&mut self, ctx: &egui::Context, degrees: f32, quick: bool) {
+        let Some(warp) = self.scene.as_ref().map(|s| crate::perspective::Warp { angle: degrees, ..s.warp() }) else { return };
+        self.set_warp(ctx, warp, quick);
+    }
+
+    /// Straighten and correct the perspective of the current file; see
+    /// `set_angle`.
+    pub fn set_warp(&mut self, ctx: &egui::Context, warp: crate::perspective::Warp, quick: bool) {
         let Some(scene) = &mut self.scene else { return };
         if self.angle_from.is_none() {
-            self.angle_from = Some(scene.angle);
+            self.angle_from = Some(scene.warp());
         }
-        scene.set_angle(degrees, quick);
+        scene.set_warp(warp, quick);
         self.straightening = quick;
         self.photo_look = None;
         self.live_tex = None;
@@ -1162,17 +1169,29 @@ impl StudioApp {
         let Some(scene) = &mut self.scene else { return };
         let was_outdated = scene.full_outdated;
         scene.finish_angle();
-        if let Some(from) = self.angle_from.take() {
+        let from = self.angle_from.take();
+        if let Some(from) = from {
             scene.push_angle_step(from);
         }
-        let angle = scene.angle;
+        let now = scene.warp();
         if was_outdated {
             self.photo_look = None;
             self.live_tex = None;
             self.refresh_photo_texture(ctx);
         }
         self.refresh_thumbnail();
-        self.status = if angle == 0.0 { "Straighten off.".into() } else { format!("Straightened {}{}°.", if angle > 0.0 { "+" } else { "" }, crate::slider::text(angle as f64)) };
+        let signed = |v: f32| format!("{}{}", if v > 0.0 { "+" } else { "" }, crate::slider::text(v as f64));
+        self.status = if from.is_some_and(|f| f.angle == now.angle) {
+            if now.vertical == 0.0 && now.horizontal == 0.0 {
+                "Perspective off.".into()
+            } else {
+                format!("Perspective: vertical {}, horizontal {}.", signed(now.vertical), signed(now.horizontal))
+            }
+        } else if now.angle == 0.0 {
+            "Straighten off.".into()
+        } else {
+            format!("Straightened {}°.", signed(now.angle))
+        };
     }
 
     /// The picture the canvas shows now, for the vectorscope: the playing

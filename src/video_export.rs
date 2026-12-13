@@ -23,9 +23,9 @@ pub struct VideoJob {
     pub crop: CropRect,
     pub edits: Edits,
     pub size: ExportSize,
-    /// Quarter turns to the right, then the straighten angle.
+    /// Quarter turns to the right, then the straighten angle and perspective.
     pub quarter_turns: u8,
-    pub angle: f32,
+    pub warp: crate::perspective::Warp,
     /// Convert Apple Log to normal colours.
     pub from_log: bool,
 }
@@ -47,8 +47,8 @@ impl VideoJob {
         for _ in 0..self.quarter_turns {
             img = image::imageops::rotate90(&img);
         }
-        if self.angle.abs() >= 1e-3 {
-            img = crate::straighten::rotate_fill(&img, self.angle);
+        if !self.warp.is_none() {
+            img = self.warp.apply(&img);
         }
         let img = crate::app::framed_still(&img, self.crop, &self.edits, long);
         self.size.exact(img, natural)
@@ -125,7 +125,7 @@ impl StudioApp {
             edits,
             size: self.export_size,
             quarter_turns: scene.quarter_turns,
-            angle: scene.angle,
+            warp: scene.warp(),
             from_log: scene.video.as_ref().is_some_and(|v| v.log_converted),
         };
         let progress = Arc::new(Progress::new());
@@ -169,7 +169,7 @@ mod tests {
             edits: Edits::default(),
             size,
             quarter_turns,
-            angle: 0.0,
+            warp: crate::perspective::Warp::default(),
             from_log: false,
         }
     }

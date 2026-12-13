@@ -26,12 +26,13 @@ pub struct Snapshot {
 }
 
 /// One undo step: a saved state, a quarter turn (undone by turning back),
-/// or a change of the straighten angle (undone by going back to `from`).
+/// or a change of the straighten angle or perspective (undone by going back
+/// to `from`).
 #[derive(Clone)]
 enum Step {
     State(Snapshot),
     Turn { clockwise: bool },
-    Angle { from: f32 },
+    Angle { from: crate::perspective::Warp },
 }
 
 /// Every frame of a clip turned by `turn`.
@@ -47,22 +48,21 @@ fn turn_video(v: &crate::video::VideoSource, turn: &dyn Fn(&RgbaImage) -> RgbaIm
     }
 }
 
-/// The picture before straightening, kept so the angle can change freely.
+/// The picture before straightening and perspective, kept so they can change freely.
 struct StraightBase {
     full: std::sync::Arc<RgbaImage>,
     work: RgbaImage,
     video: Option<std::sync::Arc<crate::video::VideoSource>>,
 }
 
-/// Every frame of a clip turned by `degrees` (see `straighten`).
-fn straighten_video(v: &crate::video::VideoSource, degrees: f32) -> crate::video::VideoSource {
-    use crate::straighten::rotate_fill;
+/// Every frame of a clip warped by `warp` (see `set_warp`).
+fn straighten_video(v: &crate::video::VideoSource, warp: crate::perspective::Warp) -> crate::video::VideoSource {
     crate::video::VideoSource {
-        frames: v.frames.iter().map(|f| rotate_fill(f, degrees)).collect(),
-        work: v.work.iter().map(|f| rotate_fill(f, degrees)).collect(),
+        frames: v.frames.iter().map(|f| warp.apply(f)).collect(),
+        work: v.work.iter().map(|f| warp.apply(f)).collect(),
         fps: v.fps,
         apple_log: v.apple_log,
-        log_frames: v.log_frames.as_ref().map(|l| std::sync::Arc::new(l.iter().map(|f| rotate_fill(f, degrees)).collect())),
+        log_frames: v.log_frames.as_ref().map(|l| std::sync::Arc::new(l.iter().map(|f| warp.apply(f)).collect())),
         log_converted: v.log_converted,
         origin: v.origin.clone(),
     }
@@ -109,6 +109,9 @@ pub struct Scene {
     pub trim: [usize; 2],
     /// Straighten angle in degrees (positive = clockwise), -45 to 45.
     pub angle: f32,
+    /// Perspective, -100 to 100 (see `perspective::Warp`).
+    pub vertical: f32,
+    pub horizontal: f32,
     /// Quarter turns to the right since the file was opened (0 to 3).
     pub quarter_turns: u8,
     /// Camera information saved in the photo, read, and as stored.
@@ -146,6 +149,8 @@ impl Scene {
             exif_raw: None,
             trim: [0, 0],
             angle: 0.0,
+            vertical: 0.0,
+            horizontal: 0.0,
             full_outdated: false,
             straight_base: None,
             undo: Vec::new(),
@@ -217,13 +222,28 @@ impl Scene {
         [self.work.width(), self.work.height()]
     }
 
-    /// Straighten: turn the picture by `degrees` (-45 to 45), zoomed to keep
-    /// its size with no empty corners. With `quick` only the editing copy is
-    /// redrawn (for dragging); `finish_angle` then redraws the rest.
-    /// Painted areas, arrows and crop stay where they are on the picture.
+    /// The straighten angle and perspective now.
+    pub fn warp(&self) -> crate::perspective::Warp {
+        crate::perspective::Warp { angle: self.angle, vertical: self.vertical, horizontal: self.horizontal }
+    }
+
+    /// Straighten: turn the picture by `degrees` (-45 to 45), keeping the
+    /// perspective. See `set_warp`.
     pub fn set_angle(&mut self, degrees: f32, quick: bool) {
-        let degrees = degrees.clamp(-45.0, 45.0);
-        if degrees.abs() < 1e-3 {
+        self.set_warp(crate::perspective::Warp { angle: degrees, ..self.warp() }, quick);
+    }
+
+    /// Turn and tilt the picture, zoomed to keep its size with no empty
+    /// corners. With `quick` only the editing copy is redrawn (for
+    /// dragging); `finish_angle` then redraws the rest. Painted areas,
+    /// arrows and crop stay where they are on the picture.
+    pub fn set_warp(&mut self, warp: crate::perspective::Warp, quick: bool) {
+        let warp = crate::perspective::Warp {
+            angle: warp.angle.clamp(-45.0, 45.0),
+            vertical: warp.vertical.clamp(-100.0, 100.0),
+            horizontal: warp.horizontal.clamp(-100.0, 100.0),
+        };
+        if warp.is_none() {
             if let Some(b) = self.straight_base.take() {
                 self.full = b.full;
                 self.work = b.work;
@@ -232,6 +252,8 @@ impl Scene {
                 }
             }
             self.angle = 0.0;
+            self.vertical = 0.0;
+            self.horizontal = 0.0;
             self.full_outdated = false;
             self.reload_still();
             return;
@@ -240,34 +262,36 @@ impl Scene {
             self.straight_base =
                 Some(StraightBase { full: self.full.clone(), work: self.work.clone(), video: self.video.clone() });
         }
-        self.angle = degrees;
+        self.angle = warp.angle;
+        self.vertical = warp.vertical;
+        self.horizontal = warp.horizontal;
         let Some(b) = &self.straight_base else { return };
         let i = self.still_index;
         // A clip's still comes from its frames (the frozen frame may have changed).
         let base_work = b.video.as_ref().and_then(|v| v.work.get(i)).unwrap_or(&b.work);
-        self.work = crate::straighten::rotate_fill(base_work, degrees);
+        self.work = warp.apply(base_work);
         if quick {
             self.full_outdated = true;
             return;
         }
         if let Some(v) = &b.video {
-            self.video = Some(std::sync::Arc::new(straighten_video(v, degrees)));
+            self.video = Some(std::sync::Arc::new(straighten_video(v, warp)));
         }
         let base_full = b.video.as_ref().and_then(|v| v.frames.get(i)).unwrap_or(&b.full);
-        self.full = std::sync::Arc::new(crate::straighten::rotate_fill(base_full, degrees));
+        self.full = std::sync::Arc::new(warp.apply(base_full));
         self.full_outdated = false;
     }
 
     /// Redraw what a quick angle change left out.
     pub fn finish_angle(&mut self) {
         if self.full_outdated {
-            self.set_angle(self.angle, false);
+            self.set_warp(self.warp(), false);
         }
     }
 
-    /// Record an angle change (from `from` to the current angle) for undo.
-    pub fn push_angle_step(&mut self, from: f32) {
-        if (from - self.angle).abs() > 1e-4 {
+    /// Record an angle or perspective change (from `from` to now) for undo.
+    pub fn push_angle_step(&mut self, from: crate::perspective::Warp) {
+        if from != self.warp() {
             self.push_undo(Step::Angle { from });
             self.redo.clear();
         }
@@ -424,8 +448,8 @@ impl Scene {
                 true
             }
             Some(Step::Angle { from }) => {
-                self.redo.push(Step::Angle { from: self.angle });
-                self.set_angle(from, false);
+                self.redo.push(Step::Angle { from: self.warp() });
+                self.set_warp(from, false);
                 true
             }
             None => false,
@@ -447,8 +471,8 @@ impl Scene {
                 true
             }
             Some(Step::Angle { from }) => {
-                self.push_undo(Step::Angle { from: self.angle });
-                self.set_angle(from, false);
+                self.push_undo(Step::Angle { from: self.warp() });
+                self.set_warp(from, false);
                 true
             }
             None => false,
@@ -658,7 +682,7 @@ mod tests {
         assert!(!s.full_outdated);
         assert_eq!(s.full.dimensions(), (40, 20));
         assert_ne!(*s.full, img);
-        s.push_angle_step(0.0);
+        s.push_angle_step(crate::perspective::Warp::default());
         // A quarter turn keeps the angle; going back to 0 shows the turned original.
         s.rotate(true);
         assert_eq!(s.full.dimensions(), (20, 40));

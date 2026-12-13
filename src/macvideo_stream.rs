@@ -292,7 +292,7 @@ pub(crate) mod tests {
                 edits,
                 size: crate::export_size::ExportSize::INSTAGRAM,
                 quarter_turns: 0,
-                angle: 0.0,
+                warp: crate::perspective::Warp::default(),
                 from_log: true,
             };
             let t = std::time::Instant::now();

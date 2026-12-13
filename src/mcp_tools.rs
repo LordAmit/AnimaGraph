@@ -243,7 +243,7 @@ fn set_framing(ws: &mut dyn Workspace, args: &Value) -> Result<Value, String> {
             done.push("rotate_quarter_turns");
         }
         if let Some(deg) = args.get("straighten_degrees").and_then(Value::as_f64) {
-            let from = scene.angle;
+            let from = scene.warp();
             scene.set_angle((deg as f32).clamp(-45.0, 45.0), false);
             scene.push_angle_step(from);
             done.push("straighten_degrees");

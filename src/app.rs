@@ -188,6 +188,8 @@ pub struct StudioApp {
     /// fractions), and whether its text field should take the keyboard.
     pub text_sel: Option<usize>,
     pub text_drag: Option<[f32; 2]>,
+    /// The picked text box is being turned by its handle.
+    pub text_turn: bool,
     pub text_focus: bool,
     /// The arrows tool: selected arrow, the drag going on, the look of new arrows.
     pub note_sel: Option<usize>,
@@ -400,6 +402,7 @@ impl StudioApp {
             text_rects: Vec::new(),
             text_sel: None,
             text_drag: None,
+            text_turn: false,
             text_focus: false,
             note_sel: None,
             note_drag: None,

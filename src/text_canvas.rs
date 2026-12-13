@@ -1,22 +1,68 @@
 //! The Text tool on the canvas: click the photo to place a text box, click
-//! a box to pick it, drag it to move it. Its settings are in a floating bar.
+//! a box to pick it, drag it to move it, drag the round handle above the
+//! picked box to turn it. Its settings are in a floating bar.
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke};
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke, Vec2};
 
 use crate::app::StudioApp;
 use crate::note_canvas::{Screen, to_rect};
-use crate::text_box::TextBox;
+use crate::text_box::{TextBox, turn};
+
+/// How far the turning handle sits above the box, in screen points.
+const HANDLE_GAP: f32 = 22.0;
+
+/// Box `i` on screen (level) and its turn in degrees.
+fn screen_box(app: &StudioApp, s: &Screen, i: usize) -> Option<(Rect, f32)> {
+    let r = app.text_rects.get(i).copied().flatten()?;
+    let angle = app.caption.texts.get(i).map_or(0.0, |t| t.angle);
+    Some((to_rect(s, r), angle))
+}
+
+/// `p` in the level frame of a box turned `angle` around its middle.
+fn level(r: Rect, angle: f32, p: Pos2) -> Pos2 {
+    let c = r.center();
+    let l = turn([p.x - c.x, p.y - c.y], -angle);
+    Pos2::new(c.x + l[0], c.y + l[1])
+}
+
+/// The corners of a turned box, in order around it.
+fn corners(r: Rect, angle: f32) -> [Pos2; 4] {
+    let c = r.center();
+    [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].map(|q| {
+        let t = turn([q.x - c.x, q.y - c.y], angle);
+        Pos2::new(c.x + t[0], c.y + t[1])
+    })
+}
+
+/// Where the turning handle of a box is.
+fn handle(r: Rect, angle: f32) -> Pos2 {
+    let t = turn([0.0, -(r.height() / 2.0 + HANDLE_GAP)], angle);
+    r.center() + Vec2::new(t[0], t[1])
+}
+
+/// The turn that puts the handle under the pointer at `p`.
+fn angle_toward(r: Rect, p: Pos2) -> f32 {
+    let d = p - r.center();
+    d.x.atan2(-d.y).to_degrees()
+}
 
 /// The text box under `p`, the top one first.
 fn under(app: &StudioApp, s: &Screen, p: Pos2) -> Option<usize> {
-    app.text_rects.iter().enumerate().rev().find_map(|(i, r)| r.map(|r| to_rect(s, r)).filter(|r| r.expand(4.0).contains(p)).map(|_| i))
+    (0..app.text_rects.len())
+        .rev()
+        .find(|&i| screen_box(app, s, i).is_some_and(|(r, a)| r.expand(4.0).contains(level(r, a, p))))
+}
+
+/// Whether `p` is on the picked box's turning handle.
+fn on_handle(app: &StudioApp, s: &Screen, p: Pos2) -> bool {
+    app.text_sel.and_then(|i| screen_box(app, s, i)).is_some_and(|(r, a)| handle(r.expand(5.0), a).distance(p) < 10.0)
 }
 
 pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: &egui::Ui) {
     if let Some(p) = response.hover_pos() {
-        let icon = if app.text_drag.is_some() {
+        let icon = if app.text_turn || app.text_drag.is_some() {
             egui::CursorIcon::Grabbing
-        } else if under(app, s, p).is_some() {
+        } else if on_handle(app, s, p) || under(app, s, p).is_some() {
             egui::CursorIcon::Grab
         } else {
             egui::CursorIcon::Text
@@ -24,11 +70,31 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
         ui.ctx().set_cursor_icon(icon);
     }
     if response.drag_started_by(egui::PointerButton::Primary) {
-        app.text_drag = response.interact_pointer_pos().and_then(|p| {
-            let i = under(app, s, p)?;
-            app.text_sel = Some(i);
-            Some((s.to_norm)(p))
-        });
+        let p = response.interact_pointer_pos();
+        app.text_turn = p.is_some_and(|p| on_handle(app, s, p));
+        app.text_drag = if app.text_turn {
+            None
+        } else {
+            p.and_then(|p| {
+                let i = under(app, s, p)?;
+                app.text_sel = Some(i);
+                Some((s.to_norm)(p))
+            })
+        };
+    }
+    if app.text_turn && response.dragged_by(egui::PointerButton::Primary) {
+        if let (Some(p), Some(i)) = (response.interact_pointer_pos(), app.text_sel) {
+            if let Some((r, _)) = screen_box(app, s, i) {
+                let mut a = angle_toward(r, p);
+                // Shift keeps it to steps of 15 degrees.
+                if ui.input(|i| i.modifiers.shift) {
+                    a = (a / 15.0).round() * 15.0;
+                }
+                if let Some(t) = app.caption.texts.get_mut(i) {
+                    t.angle = (a * 100.0).round() / 100.0;
+                }
+            }
+        }
     }
     if let (Some(last), Some(p), Some(i)) = (app.text_drag, response.interact_pointer_pos(), app.text_sel) {
         if response.dragged_by(egui::PointerButton::Primary) {
@@ -41,9 +107,13 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
     }
     if response.drag_stopped() {
         app.text_drag = None;
+        app.text_turn = false;
     }
     if response.clicked_by(egui::PointerButton::Primary) {
         if let Some(p) = response.interact_pointer_pos() {
+            if on_handle(app, s, p) {
+                return;
+            }
             match under(app, s, p) {
                 Some(i) => app.text_sel = Some(i),
                 None if app.text_sel.is_some() => {
@@ -63,15 +133,26 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
     }
 }
 
-/// An outline around the picked box, and around a box under the pointer.
+/// An outline around the picked box with its turning handle, and around a
+/// box under the pointer.
 pub fn draw(app: &StudioApp, painter: &egui::Painter, s: &Screen, hover: Option<Pos2>) {
     let hot = hover.and_then(|p| under(app, s, p));
-    for (i, r) in app.text_rects.iter().enumerate() {
-        let Some(r) = r.map(|r| to_rect(s, r).expand(5.0)) else { continue };
+    for i in 0..app.text_rects.len() {
+        let Some((r, a)) = screen_box(app, s, i) else { continue };
+        let r = r.expand(5.0);
+        let outline = |stroke: Stroke| {
+            let c = corners(r, a);
+            painter.add(egui::Shape::closed_line(c.to_vec(), stroke));
+        };
         if app.text_sel == Some(i) {
-            painter.rect_stroke(r, 3.0, Stroke::new(1.5, crate::theme::ACCENT), egui::StrokeKind::Middle);
+            outline(Stroke::new(1.5, crate::theme::ACCENT));
+            let top = handle(r, a);
+            let t = turn([0.0, -r.height() / 2.0], a);
+            painter.line_segment([r.center() + Vec2::new(t[0], t[1]), top], Stroke::new(1.5, crate::theme::ACCENT));
+            painter.circle_filled(top, 6.0, Color32::WHITE);
+            painter.circle_stroke(top, 6.0, Stroke::new(1.5, crate::theme::ACCENT));
         } else if hot == Some(i) {
-            painter.rect_stroke(r, 3.0, Stroke::new(1.0, Color32::from_white_alpha(170)), egui::StrokeKind::Middle);
+            outline(Stroke::new(1.0, Color32::from_white_alpha(170)));
         }
     }
     // A new, still empty box: a blinking-free caret where it will start.
@@ -102,4 +183,23 @@ pub fn bar(app: &mut StudioApp, ui: &mut egui::Ui, area: Rect) {
                 crate::text_box_panel::settings(app, ui, w);
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handle_follows_the_turn_and_dragging_it_gives_the_turn_back() {
+        let r = Rect::from_center_size(Pos2::new(100.0, 100.0), Vec2::new(80.0, 20.0));
+        let up = handle(r, 0.0);
+        assert!((up.x - 100.0).abs() < 1e-3 && up.y < 80.0);
+        for a in [0.0, 30.0, 90.0, -45.0, 170.0] {
+            assert!((angle_toward(r, handle(r, a)) - a).abs() < 1e-3, "{a}");
+        }
+        // A point inside the turned box is inside once levelled.
+        let tip = Pos2::new(100.0, 135.0); // below the middle, outside the level box
+        assert!(!r.contains(tip));
+        assert!(r.contains(level(r, 90.0, tip)));
+    }
 }

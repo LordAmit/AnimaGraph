@@ -30,6 +30,8 @@ pub struct TextBox {
     pub padding: f32,
     /// Corner rounding as a fraction of the box's shorter side (0.5 is fully round).
     pub corners: f32,
+    /// Turn in degrees, clockwise, around the middle of the box.
+    pub angle: f32,
 }
 
 impl Default for TextBox {
@@ -48,6 +50,7 @@ impl Default for TextBox {
             fill_opacity: 0.5,
             padding: 0.4,
             corners: 0.15,
+            angle: 0.0,
         }
     }
 }
@@ -83,12 +86,28 @@ impl TextBox {
 
     /// Draw onto `out` with its middle at `centre` (pixels of `out`).
     pub fn draw(&self, out: &mut RgbaImage, centre: [f32; 2]) {
+        let base = out.width().max(out.height()) as f32;
+        if is_level(self.angle) {
+            self.draw_flat(out, centre, base);
+            return;
+        }
+        let Some([_, _, w, h]) = self.rect(out.width() as f32, out.height() as f32, centre) else { return };
+        // The level box on a layer of its own (room left for the shadow),
+        // then turned onto `out`.
+        let m = (self.size * base).max(4.0);
+        let (lw, lh) = ((w + 2.0 * m).ceil() as u32, (h + 2.0 * m).ceil() as u32);
+        let mut layer = RgbaImage::new(lw.max(1), lh.max(1));
+        let mid = [lw as f32 / 2.0, lh as f32 / 2.0];
+        self.draw_flat(&mut layer, mid, base);
+        turn_onto(out, &layer, mid, centre, self.angle);
+    }
+
+    fn draw_flat(&self, out: &mut RgbaImage, centre: [f32; 2], base: f32) {
         if self.text.trim().is_empty() {
             return;
         }
         let Some(bytes) = crate::fonts::font_bytes(&self.font) else { return };
         let Ok(font) = FontRef::try_from_slice(&bytes) else { return };
-        let base = out.width().max(out.height()) as f32;
         let (px, line_h, widths, [x, y, w, h]) = self.layout(&font, base, centre);
         if self.background {
             let r = self.corners.clamp(0.0, 0.5) * w.min(h);
@@ -148,6 +167,64 @@ impl TextBox {
     }
 }
 
+/// No turn worth drawing.
+fn is_level(angle: f32) -> bool {
+    let a = angle.rem_euclid(360.0);
+    a < 1e-3 || 360.0 - a < 1e-3
+}
+
+/// `p` turned by `angle` degrees clockwise (y grows downwards).
+pub fn turn(p: [f32; 2], angle: f32) -> [f32; 2] {
+    let (s, c) = angle.to_radians().sin_cos();
+    [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
+}
+
+/// Paint `layer`, turned `angle` degrees around its point `mid`, onto `out`
+/// with that point at `centre`. Smooth (bilinear) sampling.
+fn turn_onto(out: &mut RgbaImage, layer: &RgbaImage, mid: [f32; 2], centre: [f32; 2], angle: f32) {
+    let (lw, lh) = (layer.width() as f32, layer.height() as f32);
+    let corners = [[0.0, 0.0], [lw, 0.0], [0.0, lh], [lw, lh]].map(|q| {
+        let t = turn([q[0] - mid[0], q[1] - mid[1]], angle);
+        [t[0] + centre[0], t[1] + centre[1]]
+    });
+    let (x0, x1) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(q[0]), b.max(q[0])));
+    let (y0, y1) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(q[1]), b.max(q[1])));
+    let x0 = (x0.floor() as i64).max(0);
+    let y0 = (y0.floor() as i64).max(0);
+    let x1 = (x1.ceil() as i64).min(out.width() as i64 - 1);
+    let y1 = (y1.ceil() as i64).min(out.height() as i64 - 1);
+    let get = |x: i64, y: i64| -> [f32; 4] {
+        if x < 0 || y < 0 || x >= layer.width() as i64 || y >= layer.height() as i64 {
+            return [0.0; 4];
+        }
+        let p = layer.get_pixel(x as u32, y as u32);
+        let a = p[3] as f32 / 255.0;
+        [p[0] as f32 * a, p[1] as f32 * a, p[2] as f32 * a, a]
+    };
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let d = [x as f32 + 0.5 - centre[0], y as f32 + 0.5 - centre[1]];
+            let l = turn(d, -angle);
+            let (sx, sy) = (l[0] + mid[0] - 0.5, l[1] + mid[1] - 0.5);
+            let (fx, fy) = (sx.floor(), sy.floor());
+            let (tx, ty) = (sx - fx, sy - fy);
+            let (ix, iy) = (fx as i64, fy as i64);
+            let mut acc = [0.0f32; 4];
+            for (dx, dy, wgt) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
+                let v = get(ix + dx, iy + dy);
+                for k in 0..4 {
+                    acc[k] += v[k] * wgt;
+                }
+            }
+            if acc[3] <= 1e-4 {
+                continue;
+            }
+            let color = [0, 1, 2].map(|k| (acc[k] / acc[3]).round().clamp(0.0, 255.0) as u8);
+            crate::camera_info::paint(out, x, y, color, acc[3].min(1.0));
+        }
+    }
+}
+
 /// A rounded box of `color` at `alpha`, smooth at the edges.
 fn fill_box(out: &mut RgbaImage, [x, y, w, h]: [f32; 4], r: f32, color: [u8; 3], alpha: f32) {
     let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
@@ -194,6 +271,24 @@ mod tests {
         // Half see-through black box.
         assert!(out.get_pixel(bx0 + 2, (by0 + by1) / 2)[3] > 100 && out.get_pixel(bx0 + 2, (by0 + by1) / 2)[3] < 160);
         assert!(TextBox { text: " ".into(), ..t }.rect(400.0, 300.0, [0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn a_turned_box_stands_up_when_turned_a_quarter() {
+        let t = TextBox { text: "Wide text here".into(), size: 0.05, background: true, ..TextBox::default() };
+        let mut flat = RgbaImage::new(400, 400);
+        t.draw(&mut flat, [200.0, 200.0]);
+        let mut up = RgbaImage::new(400, 400);
+        TextBox { angle: 90.0, ..t.clone() }.draw(&mut up, [200.0, 200.0]);
+        let [a0, b0, a1, b1] = drawn(&flat);
+        let [c0, d0, c1, d1] = drawn(&up);
+        // Width and height swap, and the middle stays put.
+        assert!(((a1 - a0) as i32 - (d1 - d0) as i32).abs() <= 3 && ((b1 - b0) as i32 - (c1 - c0) as i32).abs() <= 3, "{a0} {b0} {a1} {b1} / {c0} {d0} {c1} {d1}");
+        assert!((((c0 + c1) / 2) as i32 - 200).abs() <= 2 && (((d0 + d1) / 2) as i32 - 200).abs() <= 2);
+        // A full turn draws the same as none.
+        let mut full = RgbaImage::new(400, 400);
+        TextBox { angle: 360.0, ..t }.draw(&mut full, [200.0, 200.0]);
+        assert_eq!(full, flat);
     }
 
     #[test]

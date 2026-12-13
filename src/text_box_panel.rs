@@ -36,6 +36,13 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
         ui.checkbox(&mut t.shadow, "Shadow");
         ui.checkbox(&mut t.chalk, "Chalk").on_hover_text("Grainy and patchy letters, like chalk on a board");
     });
+    row(ui, &mut t.angle, d.angle, |v| {
+        egui::Slider::new(v, -180.0..=180.0)
+            .text("Angle")
+            .suffix("°")
+            .two_digits()
+    })
+    .on_hover_text("Turn the text. You can also drag the round handle above it; hold Shift for steps of 15°.");
     let mut delete = false;
     ui.horizontal(|ui| {
         for (a, name) in [(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")] {
@@ -82,12 +89,14 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
 }
 
 /// A slider with a reset button after it.
-fn row(ui: &mut egui::Ui, value: &mut f32, default: f32, slider: impl FnOnce(&mut f32) -> egui::Slider<'_>) {
+fn row(ui: &mut egui::Ui, value: &mut f32, default: f32, slider: impl FnOnce(&mut f32) -> egui::Slider<'_>) -> egui::Response {
     ui.horizontal(|ui| {
         crate::slider::steady(ui);
-        ui.add(slider(value));
+        let r = ui.add(slider(value));
         if reset_icon(ui, *value == default) {
             *value = default;
         }
-    });
+        r
+    })
+    .inner
 }

@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::app::StudioApp;
+use crate::file_order::FileMove;
 use crate::icons::Icon;
 use crate::theme;
 
@@ -49,14 +50,17 @@ pub fn files_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
     }
     let mut select = None;
     let mut remove = None;
+    let mut moved = None;
     let mods = ui.input(|i| i.modifiers);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .max_height(ui.available_height() - 40.0)
         .show(ui, |ui| {
+            let mut rows = Vec::with_capacity(app.files.len());
             for i in 0..app.files.len() {
                 let active = app.active_file == Some(i);
-                let (clicked, removed) = file_row(app, ui, i, active);
+                let (clicked, removed, rect) = file_row(app, ui, i, active);
+                rows.push(rect);
                 if clicked {
                     select = Some(i);
                 }
@@ -64,12 +68,15 @@ pub fn files_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
                     remove = Some(i);
                 }
             }
+            moved = drop_line(ui, &rows);
         });
     app.files_scroll = false;
 
     let ctx = ui.ctx().clone();
     use crate::file_selection::Pick;
-    if let Some(i) = remove {
+    if let Some((from, slot)) = moved {
+        app.move_file(from, slot);
+    } else if let Some(i) = remove {
         app.remove_file(&ctx, i);
     } else if let Some(i) = select {
         if mods.command {
@@ -144,30 +151,62 @@ pub fn files_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
     });
 }
 
+/// While a row is dragged: a line in the gap it would go to, and on release
+/// the move (from, gap). Dropped outside the list, nothing moves.
+fn drop_line(ui: &mut egui::Ui, rows: &[Rect]) -> Option<(usize, usize)> {
+    let from = egui::DragAndDrop::payload::<FileMove>(ui.ctx())?.0;
+    let p = ui.ctx().pointer_latest_pos()?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    let list = ui.clip_rect();
+    if !list.expand2(Vec2::new(0.0, 30.0)).contains(p) || rows.is_empty() {
+        return None;
+    }
+    let slot = crate::file_order::slot_at(rows, p.y);
+    let y = if slot == rows.len() { rows[slot - 1].bottom() + 1.0 } else { rows[slot].top() - 1.0 };
+    let (l, r) = (rows[0].left() + 4.0, rows[0].right() - 4.0);
+    // Only a gap where the file would really move gets the line.
+    let changes = crate::file_order::new_place(from, slot) != from;
+    if changes {
+        ui.painter().line_segment([Pos2::new(l, y), Pos2::new(r, y)], Stroke::new(2.5, theme::ACCENT));
+        ui.painter().circle_filled(Pos2::new(l, y), 4.0, theme::ACCENT);
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        return changes.then_some((from, slot));
+    }
+    None
+}
+
 /// One row: thumbnail, name, details and a remove button.
-/// Returns (row clicked, remove clicked).
-fn file_row(app: &StudioApp, ui: &mut egui::Ui, i: usize, active: bool) -> (bool, bool) {
+/// Returns (row clicked, remove clicked, where the row is).
+fn file_row(app: &StudioApp, ui: &mut egui::Ui, i: usize, active: bool) -> (bool, bool, Rect) {
     let entry = &app.files[i];
     // The shown file is part of a selection of several too.
     let picked = app.selected_files.contains(&i) || (active && !app.selected_files.is_empty());
     let width = ui.available_width();
-    // In the layout, files can also be dragged onto a box.
-    let sense = if app.layout_open { Sense::click_and_drag() } else { Sense::click() };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 62.0), sense);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 62.0), Sense::click_and_drag());
     if active && app.files_scroll {
         resp.scroll_to_me(None);
     }
-    if app.layout_open && resp.drag_started() {
-        egui::DragAndDrop::set_payload(ui.ctx(), crate::layout_view::FileDrag(i));
+    if resp.drag_started() {
+        if app.layout_open {
+            // In the layout, files are dragged onto a box.
+            egui::DragAndDrop::set_payload(ui.ctx(), crate::layout_view::FileDrag(i));
+        } else {
+            egui::DragAndDrop::set_payload(ui.ctx(), FileMove(i));
+        }
     }
+    let dragged = egui::DragAndDrop::payload::<FileMove>(ui.ctx()).is_some_and(|p| p.0 == i);
     let resp = resp.on_hover_text(
-        "Click to open. Cmd-click (Ctrl-click) to select several files, Up/Down for the next or previous file, Shift-click or Shift+Up/Down for a \
-         range, Cmd/Ctrl+A for all. The file picked last is shown; Apply copies its edits to the other \
-         selected files, and Export saves them all.",
+        "Click to open. Drag to put it in another place in the list. Cmd-click (Ctrl-click) to select several files, \
+         Up/Down for the next or previous file, Shift-click or Shift+Up/Down for a range, Cmd/Ctrl+A for all. \
+         The file picked last is shown; Apply copies its edits to the other selected files, and Export saves them all.",
     );
     let hovered = resp.hovered();
     let painter = ui.painter();
-    let fill = if active {
+    let fill = if dragged {
+        Color32::from_rgb(24, 24, 30)
+    } else if active {
         theme::ACCENT_SOFT
     } else if picked {
         Color32::from_rgb(30, 40, 62)
@@ -248,7 +287,7 @@ fn file_row(app: &StudioApp, ui: &mut egui::Ui, i: usize, active: bool) -> (bool
         }
     });
     ui.add_space(2.0);
-    (resp.clicked() && !removed, removed || menu_remove)
+    (resp.clicked() && !removed, removed || menu_remove, rect)
 }
 
 /// One line of text, vertically centered on `pos`, cut with "…" at `width`.

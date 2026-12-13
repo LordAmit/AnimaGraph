@@ -48,6 +48,14 @@ impl Picks {
         self.order.retain(|&k| k != i);
     }
 
+    /// After the files were reordered: `m` gives each old place its new one.
+    pub fn remap(&mut self, m: &impl Fn(usize) -> usize) {
+        self.shown = self.shown.map(m);
+        self.picked = self.picked.iter().map(|&i| m(i)).collect();
+        self.order = self.order.iter().map(|&i| m(i)).collect();
+        self.anchor = self.anchor.map(m);
+    }
+
     /// Change the picks; `files` is how many files there are.
     pub fn apply(&mut self, pick: Pick, files: usize) {
         if files == 0 {

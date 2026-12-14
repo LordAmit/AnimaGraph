@@ -1982,8 +1982,8 @@ pub fn border_card(app: &mut StudioApp, ui: &mut egui::Ui) {
                     .text("Thickness")
                     .percent()
             );
-            // Sides with a border (the Polaroid frame always has all four).
-            ui.add_enabled_ui(b.fit != crate::border::BorderFit::Polaroid, |ui| {
+            // Sides with a border (the Polaroid frame and the postcard always have all four).
+            ui.add_enabled_ui(!matches!(b.fit, crate::border::BorderFit::Polaroid | crate::border::BorderFit::Postcard), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.label("Sides");
@@ -2040,6 +2040,11 @@ pub fn border_card(app: &mut StudioApp, ui: &mut egui::Ui) {
                     (crate::border::BorderFit::Even, "Same thickness on every side"),
                     (crate::border::BorderFit::KeepShape, "Border keeps the picture's aspect ratio"),
                     (crate::border::BorderFit::Polaroid, "Cream frame with a wide bottom edge. Sets thickness and color."),
+                    (
+                        crate::border::BorderFit::Postcard,
+                        "The photo centred on a white 16:9 card (9:16 for a tall photo): the same margin above \
+                         and below, wider at the sides. Sets thickness and color.",
+                    ),
                 ];
                 for a in crate::border::RATIO_CHOICES {
                     choices.push((crate::border::BorderFit::Ratio(a), "Adds border to reach this aspect ratio. The picture is not resized."));
@@ -2058,6 +2063,10 @@ pub fn border_card(app: &mut StudioApp, ui: &mut egui::Ui) {
                             // Polaroid also sets its cream color and thickness.
                             *b = crate::border::Border::polaroid();
                         }
+                        if fit == crate::border::BorderFit::Postcard && b.fit != fit {
+                            // So does the postcard, white.
+                            *b = crate::border::Border { radius: b.radius, mounts: b.mounts, card: b.card, ..crate::border::Border::postcard() };
+                        }
                         b.fit = fit;
                     }
                 }
@@ -2065,6 +2074,9 @@ pub fn border_card(app: &mut StudioApp, ui: &mut egui::Ui) {
         });
         if app.border.enabled && app.border.fit == crate::border::BorderFit::Polaroid {
             polaroid_controls(app, ui);
+        }
+        if app.border.enabled && app.border.fit == crate::border::BorderFit::Postcard {
+            crate::postcard_panel::card_choice(app, ui);
         }
         // The same border on the other files.
         let n = app.apply_targets().len();

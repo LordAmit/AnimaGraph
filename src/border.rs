@@ -16,6 +16,9 @@ pub enum BorderFit {
     Ratio(Aspect),
     /// Instant-photo frame: thin top and sides, deep bottom strip.
     Polaroid,
+    /// Postcard: the picture centred on a white 16:9 card (9:16 for a tall
+    /// picture), the same margin above and below and wider ones at the sides.
+    Postcard,
 }
 
 /// The bottom strip of the instant-photo frame is this many times the sides
@@ -23,6 +26,36 @@ pub enum BorderFit {
 pub const POLAROID_BOTTOM: f32 = 3.6;
 /// Range offered for the bottom strip, in times the sides.
 pub const POLAROID_BOTTOM_RANGE: std::ops::RangeInclusive<f32> = 0.5..=8.0;
+/// The postcard's card.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Card {
+    /// 16:9, standing (9:16) for a tall picture.
+    #[default]
+    Wide,
+    /// An Instagram post at its tallest, 4:5 (1080 x 1350), whatever the picture.
+    InstagramPost,
+}
+
+impl Card {
+    pub const ALL: [Card; 2] = [Card::Wide, Card::InstagramPost];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Card::Wide => "16:9",
+            Card::InstagramPost => "Instagram post 4:5",
+        }
+    }
+
+    /// Width ÷ height of the card for a `w` x `h` picture.
+    pub fn ratio(self, w: f32, h: f32) -> f32 {
+        match self {
+            Card::Wide if w >= h => 16.0 / 9.0,
+            Card::Wide => 9.0 / 16.0,
+            Card::InstagramPost => 4.0 / 5.0,
+        }
+    }
+}
+
 /// Card proportions of real instant films, as height ÷ width.
 pub const INSTANT_CARDS: [(&str, f32, &str); 3] = [
     ("Square instant", 107.0 / 88.0, "Square picture card, about 88 × 107 mm"),
@@ -35,6 +68,7 @@ impl BorderFit {
         match self {
             BorderFit::Even => "Even",
             BorderFit::Polaroid => "Polaroid",
+            BorderFit::Postcard => "Postcard",
             BorderFit::KeepShape => "Keep shape",
             BorderFit::Ratio(a) => a.label(),
         }
@@ -75,6 +109,8 @@ pub struct Border {
     /// Which sides get the border: top, right, bottom, left (not used by
     /// the Polaroid frame).
     pub sides: [bool; 4],
+    /// Postcard: the card's proportions.
+    pub card: Card,
 }
 
 /// Names of the sides, in the order of `Border::sides`.
@@ -99,6 +135,7 @@ impl Default for Border {
             mount_size: DEFAULT_MOUNT_SIZE,
             mount_color: DEFAULT_MOUNT_COLOR,
             sides: [true; 4],
+            card: Card::Wide,
         }
     }
 }
@@ -107,6 +144,12 @@ impl Border {
     /// Cream instant-photo frame.
     pub fn polaroid() -> Self {
         Self { enabled: true, size: 0.075, color: [250, 248, 242], fit: BorderFit::Polaroid, ..Self::default() }
+    }
+
+    /// White postcard. A 3:2 photo gets a margin above and below of about
+    /// an eighth of its height, as in the person's sample card.
+    pub fn postcard() -> Self {
+        Self { enabled: true, size: 0.124, color: [255, 255, 255], fit: BorderFit::Postcard, ..Self::default() }
     }
 
     /// Depth of the Polaroid bottom strip, in times the sides, for a
@@ -138,6 +181,19 @@ impl Border {
         let b = self.size.max(0.0) * w.min(h);
         if self.fit == BorderFit::Polaroid {
             return [w + 2.0 * b, h + b * (1.0 + self.polaroid_bottom(w, h)), b, b];
+        }
+        if self.fit == BorderFit::Postcard {
+            // The margin all round first, then padded out to the card, the
+            // same on both sides: wider sides, or deeper top and bottom.
+            let (mut left, mut top) = (b, b);
+            let card = self.card.ratio(w, h);
+            let (ow, oh) = (w + 2.0 * left, h + 2.0 * top);
+            if ow / oh < card {
+                left += (oh * card - ow) / 2.0;
+            } else {
+                top += (ow / card - oh) / 2.0;
+            }
+            return [w + 2.0 * left, h + 2.0 * top, left, top];
         }
         // Border on each side (top, right, bottom, left); sides switched off get none.
         let (across, down) = match self.fit {
@@ -288,6 +344,36 @@ mod tests {
         // The Polaroid frame keeps all its sides.
         let p = Border { sides: [false; 4], ..Border::polaroid() };
         assert_eq!(p.layout(400.0, 400.0), Border::polaroid().layout(400.0, 400.0));
+    }
+
+    #[test]
+    fn a_postcard_is_a_centred_sixteen_by_nine_card() {
+        let p = Border::postcard();
+        for (w, h) in [(400.0, 300.0), (600.0, 400.0), (900.0, 300.0), (400.0, 400.0), (300.0, 450.0), (200.0, 500.0)] {
+            let [ow, oh, ox, oy] = p.layout(w, h);
+            let want = if w >= h { 16.0 / 9.0 } else { 9.0 / 16.0 };
+            assert!((ow / oh - want).abs() < 1e-4, "{w}x{h}: {ow}x{oh}");
+            // Centred, with at least the chosen margin everywhere.
+            let (right, bottom) = (ow - ox - w, oh - oy - h);
+            assert!((right - ox).abs() < 1e-3 && (bottom - oy).abs() < 1e-3, "{w}x{h}");
+            assert!(ox >= 0.12 * w.min(h) - 1e-3 && oy >= 0.12 * w.min(h) - 1e-3, "{w}x{h}: {ox} {oy}");
+        }
+        // The person's sample: a 3:2 photo 1422 x 946 on a 2096 x 1179 card,
+        // 117 above and below, 337 at the sides.
+        let [ow, oh, ox, oy] = p.layout(1422.0, 946.0);
+        assert!((ow - 2096.0).abs() < 25.0 && (oh - 1179.0).abs() < 15.0, "{ow}x{oh}");
+        assert!((oy - 117.0).abs() < 8.0 && (ox - 337.0).abs() < 15.0, "{ox} {oy}");
+        // An Instagram post card is 4:5 for a wide or a tall photo, photo centred.
+        let ig = Border { card: Card::InstagramPost, ..p };
+        for (w, h) in [(1500.0, 1000.0), (1000.0, 1500.0), (1000.0, 1000.0)] {
+            let [ow, oh, ox, oy] = ig.layout(w, h);
+            assert!((ow / oh - 0.8).abs() < 1e-4, "{w}x{h}: {ow}x{oh}");
+            assert!((ow - ox - w - ox).abs() < 1e-3 && (oh - oy - h - oy).abs() < 1e-3);
+            assert!(ox >= 0.124 * w.min(h) - 1e-3 && oy >= 0.124 * w.min(h) - 1e-3);
+        }
+        // Switched-off sides do not apply: a postcard has a margin all round.
+        let q = Border { sides: [false; 4], ..p };
+        assert_eq!(q.layout(400.0, 300.0), p.layout(400.0, 300.0));
     }
 
     #[test]

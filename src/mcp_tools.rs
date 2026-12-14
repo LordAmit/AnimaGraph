@@ -357,8 +357,9 @@ fn set_border(b: &mut Border, v: &Value) -> Result<(), String> {
             "even" => BorderFit::Even,
             "keep_shape" | "keep shape" => BorderFit::KeepShape,
             "polaroid" => BorderFit::Polaroid,
+            "postcard" => BorderFit::Postcard,
             other => BorderFit::Ratio(parse_aspect(other).ok().filter(|a| crate::border::RATIO_CHOICES.contains(a)).ok_or_else(
-                || format!("Unknown border style {other}. Use even, keep_shape, polaroid or a ratio such as 4:5."),
+                || format!("Unknown border style {other}. Use even, keep_shape, polaroid, postcard or a ratio such as 4:5."),
             )?),
         };
         if fit == BorderFit::Polaroid && b.fit != BorderFit::Polaroid {
@@ -366,6 +367,9 @@ fn set_border(b: &mut Border, v: &Value) -> Result<(), String> {
             *b = Border::polaroid();
             b.radius = keep.radius;
             b.mounts = keep.mounts;
+        }
+        if fit == BorderFit::Postcard && b.fit != BorderFit::Postcard {
+            *b = Border { radius: b.radius, mounts: b.mounts, card: b.card, ..Border::postcard() };
         }
         b.fit = fit;
         b.enabled = true;
@@ -376,6 +380,13 @@ fn set_border(b: &mut Border, v: &Value) -> Result<(), String> {
     if let Some(x) = pct(v, "thickness_percent", 0.0, 25.0) {
         b.size = x;
         b.enabled = true;
+    }
+    if let Some(card) = v.get("postcard_card").and_then(Value::as_str) {
+        b.card = match card.trim().to_lowercase().as_str() {
+            "16:9" | "wide" => crate::border::Card::Wide,
+            "instagram" | "instagram_post" | "instagram post" | "4:5" => crate::border::Card::InstagramPost,
+            other => return Err(format!("Unknown postcard card {other}. Use 16:9 or instagram_post.")),
+        };
     }
     if let Some(c) = v.get("color") {
         b.color = parse_color(c)?;
@@ -489,11 +500,12 @@ fn settings_json(scene: &Scene, edits: &Edits) -> Value {
             "straighten_degrees": scene.angle,
             "crop_ratio": scene.aspect.label(),
             "border": {
-                "enabled": b.enabled, "style": match b.fit { BorderFit::Even => "even".to_string(), BorderFit::KeepShape => "keep_shape".into(), BorderFit::Polaroid => "polaroid".into(), BorderFit::Ratio(a) => a.label().into() },
+                "enabled": b.enabled, "style": match b.fit { BorderFit::Even => "even".to_string(), BorderFit::KeepShape => "keep_shape".into(), BorderFit::Polaroid => "polaroid".into(), BorderFit::Postcard => "postcard".into(), BorderFit::Ratio(a) => a.label().into() },
                 "thickness_percent": r(b.size, 100.0), "color": hex(b.color),
                 "rounded_corners_percent": r(b.radius, 100.0), "corner_mounts": b.mounts,
                 "mount_size_percent": r(b.mount_size, 100.0), "mount_color": hex(b.mount_color),
                 "sides": {"top": b.sides[0], "right": b.sides[1], "bottom": b.sides[2], "left": b.sides[3]},
+                "postcard_card": match b.card { crate::border::Card::Wide => "16:9", crate::border::Card::InstagramPost => "instagram_post" },
             },
             "caption": {
                 "enabled": c.enabled, "text": c.text, "font": c.font.name, "size_percent": r(c.size, 100.0),
@@ -666,6 +678,7 @@ fn base_tool_list() -> Value {
     let id = json!({"type": "string", "description": "Id from open_image, such as img1"});
     let num = |d: &str| json!({"type": "number", "description": d});
     let color = |d: &str| json!({"type": "string", "description": format!("{d}, written like #f4f0e8")});
+    let postcard_card = json!({"type": "string", "description": "Postcard card: 16:9 (default) or instagram_post (4:5)"});
     json!([
         {"name": "allowed_folders", "description": "Folders Animagraph lets the assistant open from and save into. Change them in the app: View > Assistant access (MCP).",
          "inputSchema": {"type": "object", "properties": {}}},
@@ -697,7 +710,8 @@ fn base_tool_list() -> Value {
             "straighten_degrees": num("-45 to 45, positive is clockwise"),
             "crop_ratio": {"type": "string", "description": "none, original, 1:1, 4:5, 3:4, 2:3, 9:16, 4:3, 3:2 or 16:9 (largest centred crop)"},
             "border": {"type": "object", "properties": {
-                "enabled": {"type": "boolean"}, "style": {"type": "string", "description": "even, keep_shape, polaroid, or a ratio such as 4:5"},
+                "enabled": {"type": "boolean"}, "style": {"type": "string", "description": "even, keep_shape, polaroid, postcard, or a ratio such as 4:5"},
+                "postcard_card": postcard_card,
                 "thickness_percent": num("0 to 25, of the photo's shorter side"), "color": color("Border colour"),
                 "rounded_corners_percent": num("0 to 25"), "corner_mounts": {"type": "boolean"}, "mount_size_percent": num("3 to 25"),
                 "mount_color": color("Mount colour"), "polaroid_bottom": num("Polaroid bottom strip, 0.5 to 8 times the sides"),

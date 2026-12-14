@@ -2,6 +2,9 @@
 //! animation. Paint what moves (or what freezes), set the direction of
 //! motion, then render a seamless loop on this computer.
 
+// The assistant tool list is one long json! block.
+#![recursion_limit = "256"]
+
 mod app;
 mod applelog;
 mod automask;
@@ -44,6 +47,7 @@ mod export_size;
 mod file_order;
 mod fine_drag;
 mod perspective;
+mod postcard_panel;
 mod perspective_panel;
 mod file_selection;
 mod files_panel;

@@ -78,6 +78,7 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
             p.and_then(|p| {
                 let i = under(app, s, p)?;
                 app.text_sel = Some(i);
+                app.text_free = app.caption.texts.get(i).map(|t| t.at);
                 Some((s.to_norm)(p))
             })
         };
@@ -100,7 +101,20 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
         if response.dragged_by(egui::PointerButton::Primary) {
             let n = (s.to_norm)(p);
             if let Some(t) = app.caption.texts.get_mut(i) {
-                t.at = [t.at[0] + n[0] - last[0], t.at[1] + n[1] - last[1]];
+                let free = app.text_free.unwrap_or(t.at);
+                let free = [free[0] + n[0] - last[0], free[1] + n[1] - last[1]];
+                app.text_free = Some(free);
+                // Its middle is pulled onto the centre of the photo, and of
+                // the whole output when a border moves that elsewhere.
+                // Option (Alt) drags freely.
+                if ui.input(|i| i.modifiers.alt) {
+                    t.at = free;
+                    app.text_guides = Default::default();
+                } else {
+                    let (snapped, guides) = crate::center_snap::snap((s.to_screen)(free), &[s.picture, s.overlay]);
+                    t.at = if guides == Default::default() { free } else { (s.to_norm)(snapped) };
+                    app.text_guides = guides;
+                }
             }
             app.text_drag = Some(n);
         }
@@ -108,6 +122,8 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
     if response.drag_stopped() {
         app.text_drag = None;
         app.text_turn = false;
+        app.text_free = None;
+        app.text_guides = Default::default();
     }
     if response.clicked_by(egui::PointerButton::Primary) {
         if let Some(p) = response.interact_pointer_pos() {
@@ -154,6 +170,9 @@ pub fn draw(app: &StudioApp, painter: &egui::Painter, s: &Screen, hover: Option<
         } else if hot == Some(i) {
             outline(Stroke::new(1.0, Color32::from_white_alpha(170)));
         }
+    }
+    if app.text_drag.is_some() {
+        crate::center_snap::draw(painter, s.overlay, app.text_guides);
     }
     // A new, still empty box: a blinking-free caret where it will start.
     if let Some(t) = app.text_sel.and_then(|i| app.caption.texts.get(i)).filter(|t| t.text.trim().is_empty()) {

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 ab_glyph = "0.2.32"
+ab_glyph_rasterizer = "0.1.10"
 eframe = "0.37.0"
 egui_extras = { version = "0.37", features = ["svg"] }
 image = "0.25.10"

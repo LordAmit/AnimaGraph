@@ -36,20 +36,32 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
         ui.checkbox(&mut t.shadow, "Shadow");
         ui.checkbox(&mut t.chalk, "Chalk").on_hover_text("Grainy and patchy letters, like chalk on a board");
     });
-    row(ui, &mut t.angle, d.angle, |v| {
-        egui::Slider::new(v, -180.0..=180.0)
-            .text("Angle")
-            .suffix("°")
-            .three_digits()
-    })
-    .on_hover_text("Turn the text. You can also drag the round handle above it; hold Shift for steps of 15°.");
+    ui.horizontal(|ui| {
+        row(ui, &mut t.angle, d.angle, |v| {
+            egui::Slider::new(v, -180.0..=180.0)
+                .text("Angle")
+                .suffix("°")
+                .three_digits()
+        })
+        .on_hover_text("Turn the text. You can also drag the round handle above it; hold Shift for steps of 15°.");
+        row(ui, &mut t.arc, d.arc, |v| egui::Slider::new(v, -360.0..=360.0).text("Arc").suffix("°").two_digits())
+            .on_hover_text("Bend the text along a curve: right arches it up, left hangs it down, 360° is a full circle.");
+    });
+    ui.horizontal(|ui| {
+        row(ui, &mut t.outline, d.outline, |v| egui::Slider::new(v, 0.0..=0.3).text("Outline").percent())
+            .on_hover_text("A line around each letter, in percent of the letter height");
+        if t.outline > 0.0 {
+            crate::panels::color_swatches(ui, &mut t.outline_color, &palette);
+            ui.color_edit_button_srgb(&mut t.outline_color).on_hover_text("Any color for the outline");
+        }
+    });
     let mut delete = false;
     ui.horizontal(|ui| {
         for (a, name) in [(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")] {
             ui.selectable_value(&mut t.align, a, name);
         }
         ui.separator();
-        ui.checkbox(&mut t.background, "Box behind");
+        ui.checkbox(&mut t.background, "Frame").on_hover_text("A filled box behind the text");
         delete = ui.button("Delete").on_hover_text("Remove this text (or press Delete)").clicked();
     });
     ui.horizontal(|ui| {
@@ -72,7 +84,7 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
     let t = &mut app.caption.texts[i];
     if t.background {
         ui.horizontal(|ui| {
-            ui.label("Box");
+            ui.label("Frame");
             crate::panels::color_swatches(ui, &mut t.fill, &palette);
             ui.color_edit_button_srgb(&mut t.fill).on_hover_text("Any color");
             row(ui, &mut t.corners, d.corners, |v| egui::Slider::new(v, 0.0..=0.5).text("Corners").percent());

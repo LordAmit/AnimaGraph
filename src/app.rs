@@ -190,6 +190,10 @@ pub struct StudioApp {
     pub text_drag: Option<[f32; 2]>,
     /// The picked text box is being turned by its handle.
     pub text_turn: bool,
+    /// Where the dragged text box would be without snapping to the centre
+    /// lines, and the lines it is on now.
+    pub text_free: Option<[f32; 2]>,
+    pub text_guides: crate::center_snap::Guides,
     /// Shift-dragging a slider moves it slower.
     fine_drag: crate::fine_drag::FineDrag,
     /// Widgets where a drag works on the photo (not slowed by Shift).
@@ -407,6 +411,8 @@ impl StudioApp {
             text_sel: None,
             text_drag: None,
             text_turn: false,
+            text_free: None,
+            text_guides: Default::default(),
             fine_drag: Default::default(),
             photo_drag_ids: Vec::new(),
             text_focus: false,

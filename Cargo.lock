@@ -208,6 +208,7 @@ name = "animagraph"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "ab_glyph_rasterizer",
  "base64",
  "eframe",
  "egui_extras",

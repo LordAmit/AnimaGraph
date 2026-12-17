@@ -19,10 +19,9 @@ pub enum Format {
 }
 
 impl Format {
-    /// The format chosen when the app starts: a HEIC still on macOS, where
-    /// the system can write it; elsewhere an animated GIF.
+    /// The format chosen when the app starts: a JPEG still.
     pub fn default_export() -> Self {
-        if cfg!(target_os = "macos") { Format::Heif } else { Format::Gif }
+        Format::Jpeg
     }
 
     pub fn label(self) -> &'static str {

@@ -184,6 +184,8 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
         Rect::from_min_max(to_screen([c.x, c.y]), to_screen([c.x + c.w, c.y + c.h]))
     };
     let layer_rect = if app.caption_on_border && border.enabled { out_rect } else { crop_screen };
+    // Text and arrows can be put anywhere on what is saved.
+    let bounds = if border.enabled { out_rect } else { crop_screen };
     if !crop_tool && compare != Compare::Original {
         if let Some(t) = &app.caption_tex {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
@@ -197,6 +199,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             photo: full_rect,
             overlay: layer_rect,
             picture: crop_screen,
+            bounds,
             to_norm: &to_norm,
             to_screen: &to_screen,
         };
@@ -207,6 +210,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             photo: full_rect,
             overlay: layer_rect,
             picture: crop_screen,
+            bounds,
             to_norm: &to_norm,
             to_screen: &to_screen,
         };
@@ -383,6 +387,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             photo: full_rect,
             overlay: layer_rect,
             picture: crop_screen,
+            bounds,
             to_norm: &to_norm,
             to_screen: &to_screen,
         };
@@ -396,6 +401,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             photo: full_rect,
             overlay: layer_rect,
             picture: crop_screen,
+            bounds,
             to_norm: &to_norm,
             to_screen: &to_screen,
         };

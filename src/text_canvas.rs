@@ -100,19 +100,27 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
     if let (Some(last), Some(p), Some(i)) = (app.text_drag, response.interact_pointer_pos(), app.text_sel) {
         if response.dragged_by(egui::PointerButton::Primary) {
             let n = (s.to_norm)(p);
+            let half = screen_box(app, s, i).map_or(Vec2::ZERO, |(r, a)| crate::keep_inside::reach(r.size(), a));
             if let Some(t) = app.caption.texts.get_mut(i) {
                 let free = app.text_free.unwrap_or(t.at);
                 let free = [free[0] + n[0] - last[0], free[1] + n[1] - last[1]];
                 app.text_free = Some(free);
+                // All of it stays on the picture.
+                let wanted = (s.to_screen)(free);
+                let inside = crate::keep_inside::middle(wanted, half, s.bounds);
                 // Its middle is pulled onto the centre of the photo, and of
                 // the whole output when a border moves that elsewhere.
                 // Option (Alt) drags freely.
                 if ui.input(|i| i.modifiers.alt) {
-                    t.at = free;
+                    t.at = (s.to_norm)(inside);
                     app.text_guides = Default::default();
                 } else {
-                    let (snapped, guides) = crate::center_snap::snap((s.to_screen)(free), &[s.picture, s.overlay]);
-                    t.at = if guides == Default::default() { free } else { (s.to_norm)(snapped) };
+                    let (snapped, mut guides) = crate::center_snap::snap(inside, &[s.picture, s.overlay]);
+                    let at = crate::keep_inside::middle(snapped, half, s.bounds);
+                    // No guide for a line the edge keeps it from.
+                    guides.x = guides.x.filter(|x| (x - at.x).abs() < 0.5);
+                    guides.y = guides.y.filter(|y| (y - at.y).abs() < 0.5);
+                    t.at = (s.to_norm)(at);
                     app.text_guides = guides;
                 }
             }
@@ -137,6 +145,8 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
                     app.caption.texts.retain(|t| !t.text.trim().is_empty());
                     app.text_sel = None;
                 }
+                // Nothing is put on the empty canvas around the picture.
+                None if !s.bounds.contains(p) => {}
                 None => {
                     // A new box here, in the look of the last one.
                     let look = app.caption.texts.last().cloned().unwrap_or_default();

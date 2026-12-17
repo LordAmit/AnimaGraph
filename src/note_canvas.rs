@@ -31,6 +31,8 @@ pub struct Screen<'a> {
     pub overlay: Rect,
     /// The picture part of the caption layer (for the text's own scale).
     pub picture: Rect,
+    /// The finished picture, border included: nothing is dragged off it.
+    pub bounds: Rect,
     pub to_norm: &'a dyn Fn(Pos2) -> [f32; 2],
     pub to_screen: &'a dyn Fn([f32; 2]) -> Pos2,
 }
@@ -109,7 +111,7 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
                 Some(d) => Some(d),
                 None => {
                     // A new arrow from here, in the chosen look.
-                    let n = (s.to_norm)(p);
+                    let n = (s.to_norm)(s.bounds.clamp(p));
                     app.caption.pointers.push(Pointer { from: n, to: n, ..app.note_style });
                     let i = app.caption.pointers.len() - 1;
                     app.note_sel = Some(i);
@@ -120,7 +122,7 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
     }
     if response.dragged_by(egui::PointerButton::Primary) {
         if let (Some(d), Some(p)) = (app.note_drag, response.interact_pointer_pos()) {
-            let n = (s.to_norm)(p);
+            let n = (s.to_norm)(s.bounds.clamp(p));
             match d {
                 Drag::End(i, k) => {
                     if let Some(a) = app.caption.pointers.get_mut(i) {
@@ -134,25 +136,31 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
                 }
                 Drag::Move(i, last) => {
                     if let Some(a) = app.caption.pointers.get_mut(i) {
-                        let d = [n[0] - last[0], n[1] - last[1]];
+                        // Only as far as all of it stays on the picture; what
+                        // was not moved is kept for when the pointer is back.
+                        let ends = [a.from, a.to, a.middle(pw, ph)].map(|q| (s.to_screen)(q));
+                        let d = crate::keep_inside::shift(p - (s.to_screen)(last), Rect::from_points(&ends), s.bounds);
+                        let d = [d.x / pw, d.y / ph];
                         a.from = [a.from[0] + d[0], a.from[1] + d[1]];
                         a.to = [a.to[0] + d[0], a.to[1] + d[1]];
+                        app.note_drag = Some(Drag::Move(i, [last[0] + d[0], last[1] + d[1]]));
                     }
-                    app.note_drag = Some(Drag::Move(i, n));
                 }
                 Drag::Text(last) => {
                     // The text's offset is measured on the picture it is drawn on.
                     let base = if app.caption.on_border(&app.border) { long(s.overlay) } else { long(s.picture) };
-                    let d = (p - last) / base;
+                    let moved = rects[0].map_or(p - last, |r| crate::keep_inside::shift(p - last, r, s.bounds));
+                    let d = moved / base;
                     app.caption.offset[0] += d.x;
                     app.caption.offset[1] += d.y;
-                    app.note_drag = Some(Drag::Text(p));
+                    app.note_drag = Some(Drag::Text(last + moved));
                 }
                 Drag::Info(last) => {
-                    let d = (p - last) / long(s.overlay);
+                    let moved = rects[1].map_or(p - last, |r| crate::keep_inside::shift(p - last, r, s.bounds));
+                    let d = moved / long(s.overlay);
                     app.caption.info.offset[0] += d.x;
                     app.caption.info.offset[1] += d.y;
-                    app.note_drag = Some(Drag::Info(p));
+                    app.note_drag = Some(Drag::Info(last + moved));
                 }
             }
         }

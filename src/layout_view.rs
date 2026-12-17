@@ -203,6 +203,7 @@ pub fn side_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
             .color(theme::TEXT_DIM),
         );
         let Some(l) = app.layout.as_mut() else { return };
+        let mut texts_changed = false;
 
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -236,6 +237,10 @@ pub fn side_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
                 crate::panels::color_swatches(ui, &mut l.color, &app.palette);
                 ui.color_edit_button_srgb(&mut l.color).on_hover_text("Any color");
             });
+            texts_changed = ui
+                .checkbox(&mut l.show_texts, "Show added texts")
+                .on_hover_text("Texts added with the Text tool. Switched off, they are left out of this layout only; your photos keep them. Captions stay.")
+                .changed();
         });
 
         // The selected box.
@@ -324,6 +329,10 @@ pub fn side_panel(app: &mut StudioApp, ui: &mut egui::Ui) {
                 app.open_layout();
             }
         });
+        if texts_changed {
+            app.layout_photos.clear();
+            app.refresh_layout_photos();
+        }
     });
 }
 

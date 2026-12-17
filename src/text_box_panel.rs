@@ -16,6 +16,9 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
                 .size(12.5)
                 .color(theme::TEXT_DIM),
         );
+        if app.copied_text.is_some() && ui.button("Paste text").on_hover_text("Put the copied text on this photo (Cmd/Ctrl+V)").clicked() {
+            app.paste_text_box();
+        }
         return;
     };
     let palette = app.palette.clone();
@@ -55,13 +58,16 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
             ui.color_edit_button_srgb(&mut t.outline_color).on_hover_text("Any color for the outline");
         }
     });
-    let mut delete = false;
+    let (mut delete, mut copy, mut paste) = (false, false, false);
+    let copied = app.copied_text.is_some();
     ui.horizontal(|ui| {
         for (a, name) in [(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")] {
             ui.selectable_value(&mut t.align, a, name);
         }
         ui.separator();
         ui.checkbox(&mut t.background, "Frame").on_hover_text("A filled box behind the text");
+        copy = ui.button("Copy").on_hover_text("Copy this text with its look, to paste it on another photo (Cmd/Ctrl+C)").clicked();
+        paste = ui.add_enabled(copied, egui::Button::new("Paste")).on_hover_text("Put the copied text on this photo (Cmd/Ctrl+V)").clicked();
         delete = ui.button("Delete").on_hover_text("Remove this text (or press Delete)").clicked();
     });
     ui.horizontal(|ui| {
@@ -94,7 +100,11 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
             row(ui, &mut t.padding, d.padding, |v| egui::Slider::new(v, 0.0..=2.0).text("Padding").two_digits());
         });
     }
-    if delete {
+    if copy {
+        app.copy_text_box(ui.ctx());
+    } else if paste {
+        app.paste_text_box();
+    } else if delete {
         app.caption.texts.remove(i);
         app.text_sel = None;
     }

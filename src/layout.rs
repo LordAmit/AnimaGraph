@@ -20,11 +20,20 @@ pub enum Template {
     Grid4,
     /// Three across, two down.
     Grid6,
+    /// Every photo of the layout side by side, in equal boxes.
+    AllRow,
 }
 
 impl Template {
-    pub const ALL: [Template; 6] =
-        [Template::Side2, Template::Stack2, Template::Row3, Template::BigLeft3, Template::Grid4, Template::Grid6];
+    pub const ALL: [Template; 7] = [
+        Template::Side2,
+        Template::Stack2,
+        Template::Row3,
+        Template::BigLeft3,
+        Template::Grid4,
+        Template::Grid6,
+        Template::AllRow,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -34,6 +43,7 @@ impl Template {
             Template::BigLeft3 => "1 large + 2",
             Template::Grid4 => "2 × 2 grid",
             Template::Grid6 => "3 × 2 grid",
+            Template::AllRow => "All in a row",
         }
     }
 
@@ -48,8 +58,9 @@ impl Template {
     }
 
     /// Boxes as fractions (x, y, w, h) of the area inside the margin,
-    /// before gaps are taken out.
-    fn units(self) -> Vec<[f32; 4]> {
+    /// before gaps are taken out. `all` is the number of boxes when the
+    /// template has one for every photo.
+    fn units(self, all: usize) -> Vec<[f32; 4]> {
         let grid = |cols: usize, rows: usize| {
             let mut v = Vec::new();
             for r in 0..rows {
@@ -66,11 +77,13 @@ impl Template {
             Template::BigLeft3 => vec![[0.0, 0.0, 0.6, 1.0], [0.6, 0.0, 0.4, 0.5], [0.6, 0.5, 0.4, 0.5]],
             Template::Grid4 => grid(2, 2),
             Template::Grid6 => grid(3, 2),
+            Template::AllRow => grid(all.max(1), 1),
         }
     }
 
-    pub fn count(self) -> usize {
-        self.units().len()
+    /// Number of boxes for a layout of `files` photos.
+    pub fn count(self, files: usize) -> usize {
+        self.units(files).len()
     }
 }
 
@@ -107,6 +120,8 @@ pub struct Layout {
     /// Every file picked for this layout, in order (more than the boxes
     /// when a smaller template is chosen).
     pub files: Vec<u64>,
+    /// Texts added with the Text tool show on the photos.
+    pub show_texts: bool,
 }
 
 /// Shapes offered for the whole picture.
@@ -132,6 +147,7 @@ impl Layout {
             color: [255, 255, 255],
             cells: Vec::new(),
             files: sources.to_vec(),
+            show_texts: true,
         };
         l.set_template(template);
         l
@@ -140,8 +156,9 @@ impl Layout {
     /// Change the template. Boxes keep their photos in order; new boxes
     /// get the layout's files not shown yet.
     pub fn set_template(&mut self, template: Template) {
-        let mut cells: Vec<Cell> = self.cells.iter().copied().take(template.count()).collect();
-        while cells.len() < template.count() {
+        let count = template.count(self.files.len());
+        let mut cells: Vec<Cell> = self.cells.iter().copied().take(count).collect();
+        while cells.len() < count {
             cells.push(Cell::new(None));
         }
         let used: Vec<u64> = cells.iter().filter_map(|c| c.source).collect();
@@ -153,6 +170,14 @@ impl Layout {
         }
         self.template = template;
         self.cells = cells;
+    }
+
+    /// A photo's edits as they show in this layout.
+    pub fn photo_edits(&self, mut edits: crate::scene::Edits) -> crate::scene::Edits {
+        if !self.show_texts {
+            edits.caption.texts.clear();
+        }
+        edits
     }
 
     /// Width ÷ height of the whole picture.
@@ -177,19 +202,16 @@ impl Layout {
         let g = self.gap.max(0.0) * short;
         let (iw, ih) = ((w - 2.0 * m).max(1.0), (h - 2.0 * m).max(1.0));
         self.template
-            .units()
+            .units(self.cells.len())
             .iter()
             .map(|u| {
-                // Half a gap on each inner side.
-                let left = if u[0] > 1e-4 { g / 2.0 } else { 0.0 };
-                let right = if u[0] + u[2] < 1.0 - 1e-4 { g / 2.0 } else { 0.0 };
-                let top = if u[1] > 1e-4 { g / 2.0 } else { 0.0 };
-                let bottom = if u[1] + u[3] < 1.0 - 1e-4 { g / 2.0 } else { 0.0 };
+                // Each box brings the gap after it along (the last one's falls
+                // outside), so boxes of the same part are the same size.
                 [
-                    m + u[0] * iw + left,
-                    m + u[1] * ih + top,
-                    (u[2] * iw - left - right).max(1.0),
-                    (u[3] * ih - top - bottom).max(1.0),
+                    m + u[0] * (iw + g),
+                    m + u[1] * (ih + g),
+                    (u[2] * (iw + g) - g).max(1.0),
+                    (u[3] * (ih + g) - g).max(1.0),
                 ]
             })
             .collect()
@@ -330,6 +352,45 @@ mod tests {
         c.center = [0.0, 0.5];
         clamp_center(&mut c, 400.0, 200.0, 100.0, 100.0);
         assert!((c.center[0] - 0.25).abs() < 1e-5);
+    }
+
+    #[test]
+    fn all_in_a_row_gives_every_photo_an_equal_box() {
+        let ids: Vec<u64> = (1..=9).collect();
+        let mut l = Layout::new(&ids);
+        l.set_template(Template::AllRow);
+        assert_eq!(l.cells.iter().filter_map(|c| c.source).collect::<Vec<_>>(), ids);
+        l.margin = 0.0;
+        l.gap = 0.0;
+        let r = l.rects(900.0, 300.0);
+        assert_eq!(r.len(), 9);
+        for (i, r) in r.iter().enumerate() {
+            assert!((r[0] - 100.0 * i as f32).abs() < 1e-2 && (r[2] - 100.0).abs() < 1e-2 && r[1] == 0.0 && r[3] == 300.0, "{r:?}");
+        }
+        // Also with a margin and gaps: the same width, the same space between.
+        l.margin = 0.05;
+        l.gap = 0.04;
+        let r = l.rects(900.0, 300.0);
+        for (a, b) in r.iter().zip(&r[1..]) {
+            assert!((a[2] - b[2]).abs() < 1e-2 && (b[0] - a[0] - a[2] - 12.0).abs() < 1e-2, "{a:?} {b:?}");
+        }
+        assert!((r[0][0] - 15.0).abs() < 1e-2 && (r[8][0] + r[8][2] - 885.0).abs() < 1e-2);
+        // An emptied box keeps its place in the row.
+        l.cells[4] = Cell::new(None);
+        assert_eq!(l.rects(900.0, 300.0).len(), 9);
+    }
+
+    #[test]
+    fn added_texts_can_be_left_out_and_the_caption_stays() {
+        let mut edits = crate::scene::Edits::default();
+        edits.caption.enabled = true;
+        edits.caption.text = "Caption".into();
+        edits.caption.texts.push(crate::text_box::TextBox::default());
+        let mut l = Layout::new(&[1, 2]);
+        assert_eq!(l.photo_edits(edits.clone()), edits);
+        l.show_texts = false;
+        let shown = l.photo_edits(edits);
+        assert!(shown.caption.texts.is_empty() && shown.caption.enabled && shown.caption.text == "Caption");
     }
 
     #[test]

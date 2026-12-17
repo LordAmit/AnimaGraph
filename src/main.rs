@@ -23,6 +23,7 @@ mod crop;
 mod crop_cancel;
 mod guide_bar;
 mod icons;
+mod keep_inside;
 mod layout;
 mod layout_view;
 #[cfg(test)]
@@ -83,6 +84,7 @@ mod temp_files;
 mod text_box;
 mod text_box_panel;
 mod text_canvas;
+mod text_clipboard;
 mod text_letters;
 mod theme;
 mod video;

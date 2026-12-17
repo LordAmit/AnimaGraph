@@ -193,6 +193,8 @@ pub struct StudioApp {
     /// Where the dragged text box would be without snapping to the centre
     /// lines, and the lines it is on now.
     pub text_free: Option<[f32; 2]>,
+    /// The text box copied last, with its look.
+    pub copied_text: Option<crate::text_box::TextBox>,
     pub text_guides: crate::center_snap::Guides,
     /// Shift-dragging a slider moves it slower.
     fine_drag: crate::fine_drag::FineDrag,
@@ -412,6 +414,7 @@ impl StudioApp {
             text_drag: None,
             text_turn: false,
             text_free: None,
+            copied_text: None,
             text_guides: Default::default(),
             fine_drag: Default::default(),
             photo_drag_ids: Vec::new(),
@@ -1343,7 +1346,7 @@ impl StudioApp {
                 continue;
             }
             if let Some((scene, edits)) = self.scene_and_edits(id) {
-                let img = framed_still(&scene.full, scene.crop, &edits, Self::LAYOUT_PREVIEW);
+                let img = framed_still(&scene.full, scene.crop, &layout.photo_edits(edits), Self::LAYOUT_PREVIEW);
                 self.layout_photos.insert(id, img);
             }
         }
@@ -1422,7 +1425,7 @@ impl StudioApp {
             .iter()
             .filter_map(|c| c.source)
             .filter_map(|id| {
-                self.scene_and_edits(id).map(|(s, e)| (id, crate::scene::downscale(&s.full, long), s.crop, e))
+                self.scene_and_edits(id).map(|(s, e)| (id, crate::scene::downscale(&s.full, long), s.crop, layout.photo_edits(e)))
             })
             .collect();
         let progress = Arc::new(Progress::new());
@@ -2399,6 +2402,7 @@ impl eframe::App for StudioApp {
         if self.straightening && !ctx.input(|i| i.pointer.any_down()) {
             self.finish_angle(&ctx);
         }
+        self.text_clipboard_keys(&ctx);
         self.shortcuts(&ctx);
         self.refresh_mask_texture(&ctx);
         // Preview of the preset under the pointer (set during the last frame).

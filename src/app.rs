@@ -315,6 +315,7 @@ pub struct StudioApp {
     pub layout_drag_saved: Option<crate::layout::Cell>,
     pub layout_size: u32,
     pub layout_format: Format,
+    pub layout_history: crate::layout_history::LayoutHistory,
     /// An imported preset waiting for the person to confirm its deletion.
     pub preset_to_delete: Option<crate::presets::Preset>,
     /// The mask being edited (index into the current file's masks): the
@@ -494,6 +495,7 @@ impl StudioApp {
             layout_drag: None,
             layout_drag_saved: None,
             layout_size: 3000,
+            layout_history: Default::default(),
             layout_format: if Format::default_export().is_still() { Format::default_export() } else { Format::Png },
             preset_to_delete: None,
             mask_edit: None,
@@ -1307,6 +1309,7 @@ impl StudioApp {
             return;
         }
         self.layout = Some(crate::layout::Layout::new(&ids));
+        self.layout_history.reset();
         self.layout_cell = None;
         self.open_layout();
     }
@@ -1474,8 +1477,13 @@ impl StudioApp {
         }
     }
 
-    /// Undo the last step of the current file (painting, arrows, crop, rotation).
+    /// Undo the last step of the current file (painting, arrows, crop,
+    /// rotation), or of the layout while it is open.
     pub fn undo(&mut self, ctx: &egui::Context) {
+        if self.layout_open {
+            self.layout_step(true);
+            return;
+        }
         let Some(scene) = &mut self.scene else { return };
         let before = scene.quarter_turns;
         let turned = scene.undo();
@@ -1484,11 +1492,46 @@ impl StudioApp {
     }
 
     pub fn redo(&mut self, ctx: &egui::Context) {
+        if self.layout_open {
+            self.layout_step(false);
+            return;
+        }
         let Some(scene) = &mut self.scene else { return };
         let before = scene.quarter_turns;
         let turned = scene.redo();
         self.turn_pointers(before);
         self.after_undo_redo(ctx, turned);
+    }
+
+    /// Can the undo or redo button do something now?
+    pub fn can_undo(&self) -> bool {
+        match (&self.layout, self.layout_open) {
+            (Some(l), true) => self.layout_history.can_undo(l),
+            _ => self.scene.as_ref().is_some_and(|s| s.can_undo()),
+        }
+    }
+
+    pub fn can_redo(&self) -> bool {
+        if self.layout_open { self.layout_history.can_redo() } else { self.scene.as_ref().is_some_and(|s| s.can_redo()) }
+    }
+
+    /// Undo (`back`) or redo one layout step.
+    fn layout_step(&mut self, back: bool) {
+        let Some(l) = &mut self.layout else { return };
+        let texts = l.show_texts;
+        let done = if back { self.layout_history.undo(l) } else { self.layout_history.redo(l) };
+        if !done {
+            return;
+        }
+        if l.show_texts != texts {
+            self.layout_photos.clear();
+        }
+        if self.layout_cell.is_some_and(|i| i >= l.cells.len()) {
+            self.layout_cell = None;
+        }
+        self.layout_drag = None;
+        self.refresh_layout_photos();
+        self.status = if back { "Layout: undone." } else { "Layout: redone." }.into();
     }
 
     /// Turn the drawn arrows as far as the photo turned since `before`

@@ -23,6 +23,9 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     app.refresh_layout_texture(&ctx);
     let Some(l) = &app.layout else { return };
+    // One undo step for each finished change (see layout_history).
+    let (now, held, wheel) = ctx.input(|i| (i.time, i.pointer.any_down(), i.smooth_scroll_delta.y != 0.0 || i.zoom_delta() != 1.0));
+    app.layout_history.watch(l, now, held, wheel);
 
     // Fit the picture into the canvas.
     let frame = area.shrink2(Vec2::new(48.0, 56.0));

@@ -168,8 +168,7 @@ pub fn top_bar(app: &mut StudioApp, ui: &mut egui::Ui) {
                 app.reset_settings();
             }
             // Undo and redo (laid out right to left, so redo comes first).
-            let can_undo = app.scene.as_ref().is_some_and(|s| s.can_undo());
-            let can_redo = app.scene.as_ref().is_some_and(|s| s.can_redo());
+            let (can_undo, can_redo) = (app.can_undo(), app.can_redo());
             let top_icon = |icon: Icon| {
                 egui::Button::image(icon.image(16.0, theme::TEXT)).min_size(Vec2::new(36.0, 32.0))
             };
@@ -183,7 +182,11 @@ pub fn top_bar(app: &mut StudioApp, ui: &mut egui::Ui) {
             }
             if ui
                 .add_enabled(can_undo, top_icon(Icon::Undo))
-                .on_hover_text("Undo (Cmd/Ctrl+Z): painting, arrows, pins, crop, rotation and colour changes (Edit, curves, presets, film)")
+                .on_hover_text(if app.layout_open {
+                    "Undo (Cmd/Ctrl+Z): the last change to the layout"
+                } else {
+                    "Undo (Cmd/Ctrl+Z): painting, arrows, pins, crop, rotation and colour changes (Edit, curves, presets, film)"
+                })
                 .clicked()
             {
                 let ctx = ui.ctx().clone();

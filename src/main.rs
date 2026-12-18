@@ -25,6 +25,7 @@ mod guide_bar;
 mod icons;
 mod keep_inside;
 mod layout;
+mod layout_history;
 mod layout_view;
 #[cfg(test)]
 mod lr_match;

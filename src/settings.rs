@@ -1,5 +1,5 @@
 //! Remembers interface choices between sessions (which panels are shown or
-//! folded, the caption font, the still photo's view quality, Apple Log conversion) in a small text file in the app's data folder.
+//! folded, the caption font, the preferred fonts, the still photo's view quality, Apple Log conversion) in a small text file in the app's data folder.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -28,6 +28,8 @@ pub struct Prefs {
     /// its location too.
     pub keep_exif: bool,
     pub keep_location: bool,
+    /// Fonts marked with a star, listed first (see font_stars).
+    pub preferred_fonts: BTreeSet<String>,
 }
 
 /// Choices for the still photo's view quality: (long side, label).
@@ -51,6 +53,7 @@ impl Default for Prefs {
             mcp_live: true,
             keep_exif: true,
             keep_location: false,
+            preferred_fonts: BTreeSet::new(),
         }
     }
 }
@@ -85,6 +88,7 @@ impl Prefs {
                 "mcp_live" => p.mcp_live = v.trim() != "0",
                 "keep_exif" => p.keep_exif = v.trim() != "0",
                 "keep_location" => p.keep_location = v.trim() == "1",
+                "preferred_fonts" => p.preferred_fonts = crate::font_stars::parse(v),
                 "mcp_folders" => {
                     p.mcp_folders = v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
                 }
@@ -104,7 +108,7 @@ impl Prefs {
     pub fn to_text(&self) -> String {
         let join = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(",");
         format!(
-            "hidden={}\nshown={}\ncollapsed={}\ncaption_font={}\nstill_view={}\nconvert_log={}\nmcp_folders={}\nmcp_live={}\nkeep_exif={}\nkeep_location={}\n",
+            "hidden={}\nshown={}\ncollapsed={}\ncaption_font={}\nstill_view={}\nconvert_log={}\nmcp_folders={}\nmcp_live={}\nkeep_exif={}\nkeep_location={}\npreferred_fonts={}\n",
             join(&self.hidden),
             join(&self.shown),
             join(&self.collapsed),
@@ -114,7 +118,8 @@ impl Prefs {
             self.mcp_folders.join("|"),
             u8::from(self.mcp_live),
             u8::from(self.keep_exif),
-            u8::from(self.keep_location)
+            u8::from(self.keep_location),
+            crate::font_stars::to_text(&self.preferred_fonts)
         )
     }
 
@@ -145,6 +150,8 @@ mod tests {
         p.mcp_live = false;
         p.keep_exif = false;
         p.keep_location = true;
+        p.preferred_fonts.insert("/fonts/A,B.ttf".into());
+        p.preferred_fonts.insert("(built-in)".into());
         assert_eq!(Prefs::parse(&p.to_text()), p);
     }
 }

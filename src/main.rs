@@ -56,6 +56,7 @@ mod file_selection;
 mod files_panel;
 mod film;
 mod finish;
+mod font_stars;
 mod fonts;
 mod motion;
 mod palette;

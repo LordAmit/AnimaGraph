@@ -2352,20 +2352,41 @@ pub(crate) fn font_picker_for(
                     Font(FontEntry, bool),
                 }
                 let mut rows = Vec::new();
-                let builtin = FontEntry::builtin();
-                if matches(&builtin) {
-                    rows.push(Row::Font(builtin, false));
+                // Fonts marked with a star come first, each font listed once.
+                let stars = app.prefs.preferred_fonts.clone();
+                let listed = |fonts: &[FontEntry]| {
+                    crate::font_stars::split(fonts.iter().filter(|f| matches(f)).cloned().collect(), &stars)
+                };
+                let (mut preferred, builtin) = listed(&[FontEntry::builtin()]);
+                let (first, added) = listed(&app.fonts_added);
+                preferred.extend(first);
+                let (first, installed) = listed(&app.fonts_installed);
+                preferred.extend(first);
+                preferred.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                let any_preferred = !preferred.is_empty();
+                let font_row = |f: FontEntry| {
+                    let is_added = f.source == FontSource::Added;
+                    Row::Font(f, is_added)
+                };
+                if any_preferred {
+                    rows.push(Row::Title("Preferred"));
+                    rows.extend(preferred.into_iter().map(font_row));
                 }
-                let added: Vec<FontEntry> = app.fonts_added.iter().filter(|f| matches(f)).cloned().collect();
+                if !builtin.is_empty() {
+                    if any_preferred {
+                        rows.push(Row::Title("Built in"));
+                    }
+                    rows.extend(builtin.into_iter().map(font_row));
+                }
                 if !added.is_empty() {
                     rows.push(Row::Title("Added by you"));
-                    rows.extend(added.into_iter().map(|f| Row::Font(f, true)));
+                    rows.extend(added.into_iter().map(font_row));
                 }
-                let installed: Vec<FontEntry> = app.fonts_installed.iter().filter(|f| matches(f)).cloned().collect();
                 if !installed.is_empty() {
                     rows.push(Row::Title("Installed on this computer"));
-                    rows.extend(installed.into_iter().map(|f| Row::Font(f, false)));
+                    rows.extend(installed.into_iter().map(font_row));
                 }
+                let mut star: Option<FontEntry> = None;
 
                 let ppp = ui.ctx().pixels_per_point();
                 let row_h = 32.0;
@@ -2416,7 +2437,7 @@ pub(crate) fn font_picker_for(
                                         );
                                     }
                                     let text_right = if *is_added { rect.right() - 64.0 } else { rect.right() - 6.0 };
-                                    let area = Rect::from_min_max(rect.min + Vec2::new(6.0, 0.0), Pos2::new(text_right, rect.max.y));
+                                    let area = Rect::from_min_max(rect.min + Vec2::new(30.0, 0.0), Pos2::new(text_right, rect.max.y));
                                     match app.font_previews.get(&key).and_then(|t| t.as_ref()) {
                                         Some(tex) => {
                                             let [tw, th] = tex.size();
@@ -2452,7 +2473,18 @@ pub(crate) fn font_picker_for(
                                             remove = Some(f.clone());
                                         }
                                     }
-                                    if resp.clicked() && !removed {
+                                    // The star in front of the name.
+                                    let star_key = crate::font_stars::key(f);
+                                    let starred = crate::font_stars::star(
+                                        ui,
+                                        Rect::from_min_size(rect.min, Vec2::new(28.0, rect.height())),
+                                        egui::Id::unique(("font_star", &star_key)),
+                                        stars.contains(&star_key),
+                                    );
+                                    if starred {
+                                        star = Some(f.clone());
+                                    }
+                                    if resp.clicked() && !removed && !starred {
                                         pick = Some(f.clone());
                                     }
                                 }
@@ -2462,6 +2494,9 @@ pub(crate) fn font_picker_for(
                 );
                 if waiting {
                     ui.ctx().request_repaint();
+                }
+                if let Some(f) = star {
+                    crate::font_stars::toggle(&mut app.prefs.preferred_fonts, &f);
                 }
                 if let Some(f) = pick {
                     *font(app) = f;
@@ -2473,6 +2508,7 @@ pub(crate) fn font_picker_for(
                             if *font(app) == f {
                                 *font(app) = FontEntry::builtin();
                             }
+                            app.prefs.preferred_fonts.remove(&crate::font_stars::key(&f));
                             app.fonts_added = crate::fonts::added_fonts();
                         }
                         Err(e) => app.status = e,

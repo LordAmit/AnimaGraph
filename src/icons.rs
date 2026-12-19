@@ -42,6 +42,8 @@ pub enum Icon {
     Logo,
     NoteArrow,
     Text,
+    Star,
+    StarFilled,
 }
 
 impl Icon {
@@ -84,6 +86,8 @@ impl Icon {
             Icon::Pointer => egui::include_image!("../assets/icons/pointer.svg"),
             Icon::Eyedropper => egui::include_image!("../assets/icons/eyedropper.svg"),
             Icon::Logo => egui::include_image!("../assets/icons/logo.svg"),
+            Icon::Star => egui::include_image!("../assets/icons/star.svg"),
+            Icon::StarFilled => egui::include_image!("../assets/icons/star_filled.svg"),
         }
     }
 

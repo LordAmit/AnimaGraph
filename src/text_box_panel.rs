@@ -12,7 +12,7 @@ use crate::theme;
 pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
     let Some(i) = app.text_sel.filter(|i| *i < app.caption.texts.len()) else {
         ui.label(
-            egui::RichText::new("Click on the photo to add text. Click a text to pick it, drag it to move it.")
+            egui::RichText::new("Click on the photo to add text. Click a text to pick it, drag it to move it, drag a handle on its side to set its width.")
                 .size(12.5)
                 .color(theme::TEXT_DIM),
         );
@@ -58,6 +58,18 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
             ui.color_edit_button_srgb(&mut t.outline_color).on_hover_text("Any color for the outline");
         }
     });
+    if t.width > 0.0 {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("Box width {:.0}% · the words fit it", t.width * 100.0)).size(12.5).color(theme::TEXT_DIM));
+            if ui
+                .button("Fit to text")
+                .on_hover_text("Make the box as wide as its text again (or double-click a side handle)")
+                .clicked()
+            {
+                t.width = 0.0;
+            }
+        });
+    }
     let (mut delete, mut copy, mut paste) = (false, false, false);
     let copied = app.copied_text.is_some();
     ui.horizontal(|ui| {

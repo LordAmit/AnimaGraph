@@ -1,6 +1,7 @@
 //! The Text tool on the canvas: click the photo to place a text box, click
 //! a box to pick it, drag it to move it, drag the round handle above the
-//! picked box to turn it. Its settings are in a floating bar.
+//! picked box to turn it, drag a handle on its side to set its width (see
+//! text_resize). Its settings are in a floating bar.
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -58,9 +59,19 @@ fn on_handle(app: &StudioApp, s: &Screen, p: Pos2) -> bool {
     app.text_sel.and_then(|i| screen_box(app, s, i)).is_some_and(|(r, a)| handle(r.expand(5.0), a).distance(p) < 10.0)
 }
 
+/// The side handle of the picked box under `p` (-1 left, 1 right), with the
+/// box it belongs to.
+fn on_side(app: &StudioApp, s: &Screen, p: Pos2) -> Option<(usize, f32)> {
+    let i = app.text_sel?;
+    let (r, a) = screen_box(app, s, i)?;
+    Some((i, crate::text_resize::side_at(r, a, p)?))
+}
+
 pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: &egui::Ui) {
     if let Some(p) = response.hover_pos() {
-        let icon = if app.text_turn || app.text_drag.is_some() {
+        let icon = if app.text_resize.is_some() || on_side(app, s, p).is_some() {
+            egui::CursorIcon::ResizeHorizontal
+        } else if app.text_turn || app.text_drag.is_some() {
             egui::CursorIcon::Grabbing
         } else if on_handle(app, s, p) || under(app, s, p).is_some() {
             egui::CursorIcon::Grab
@@ -70,9 +81,16 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
         ui.ctx().set_cursor_icon(icon);
     }
     if response.drag_started_by(egui::PointerButton::Primary) {
-        let p = response.interact_pointer_pos();
-        app.text_turn = p.is_some_and(|p| on_handle(app, s, p));
-        app.text_drag = if app.text_turn {
+        // What was pressed counts, not where the pointer has got to by the
+        // time the drag is noticed: a handle is small.
+        let p = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
+        // A side handle first: it sets the width of the box.
+        app.text_resize = p.and_then(|p| on_side(app, s, p)).and_then(|(i, side)| {
+            let (r, a) = screen_box(app, s, i)?;
+            Some(crate::text_resize::start(r, a, side))
+        });
+        app.text_turn = app.text_resize.is_none() && p.is_some_and(|p| on_handle(app, s, p));
+        app.text_drag = if app.text_turn || app.text_resize.is_some() {
             None
         } else {
             p.and_then(|p| {
@@ -82,6 +100,13 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
                 Some((s.to_norm)(p))
             })
         };
+    }
+    if let (Some(resize), Some(p), Some(i)) = (app.text_resize, response.interact_pointer_pos(), app.text_sel) {
+        if response.dragged_by(egui::PointerButton::Primary) {
+            if let Some(t) = app.caption.texts.get_mut(i) {
+                crate::text_resize::drag(resize, t, p, s);
+            }
+        }
     }
     if app.text_turn && response.dragged_by(egui::PointerButton::Primary) {
         if let (Some(p), Some(i)) = (response.interact_pointer_pos(), app.text_sel) {
@@ -130,11 +155,21 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
     if response.drag_stopped() {
         app.text_drag = None;
         app.text_turn = false;
+        app.text_resize = None;
         app.text_free = None;
         app.text_guides = Default::default();
     }
     if response.clicked_by(egui::PointerButton::Primary) {
         if let Some(p) = response.interact_pointer_pos() {
+            if let Some((i, _)) = on_side(app, s, p) {
+                // A double click on a side handle: as wide as the text again.
+                if response.double_clicked() {
+                    if let Some(t) = app.caption.texts.get_mut(i) {
+                        t.width = 0.0;
+                    }
+                }
+                return;
+            }
             if on_handle(app, s, p) {
                 return;
             }
@@ -150,7 +185,7 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
                 None => {
                     // A new box here, in the look of the last one.
                     let look = app.caption.texts.last().cloned().unwrap_or_default();
-                    app.caption.texts.push(TextBox { at: (s.to_norm)(p), text: String::new(), ..look });
+                    app.caption.texts.push(TextBox { at: (s.to_norm)(p), text: String::new(), width: 0.0, ..look });
                     app.text_sel = Some(app.caption.texts.len() - 1);
                     app.text_focus = true;
                 }
@@ -164,8 +199,8 @@ pub fn interact(app: &mut StudioApp, response: &egui::Response, s: &Screen, ui: 
 pub fn draw(app: &StudioApp, painter: &egui::Painter, s: &Screen, hover: Option<Pos2>) {
     let hot = hover.and_then(|p| under(app, s, p));
     for i in 0..app.text_rects.len() {
-        let Some((r, a)) = screen_box(app, s, i) else { continue };
-        let r = r.expand(5.0);
+        let Some((level_box, a)) = screen_box(app, s, i) else { continue };
+        let r = level_box.expand(crate::text_resize::MARGIN);
         let outline = |stroke: Stroke| {
             let c = corners(r, a);
             painter.add(egui::Shape::closed_line(c.to_vec(), stroke));
@@ -177,6 +212,7 @@ pub fn draw(app: &StudioApp, painter: &egui::Painter, s: &Screen, hover: Option<
             painter.line_segment([r.center() + Vec2::new(t[0], t[1]), top], Stroke::new(1.5, crate::theme::ACCENT));
             painter.circle_filled(top, 6.0, Color32::WHITE);
             painter.circle_stroke(top, 6.0, Stroke::new(1.5, crate::theme::ACCENT));
+            crate::text_resize::draw(painter, level_box, a);
         } else if hot == Some(i) {
             outline(Stroke::new(1.0, Color32::from_white_alpha(170)));
         }

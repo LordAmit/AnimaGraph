@@ -88,6 +88,8 @@ mod text_box_panel;
 mod text_canvas;
 mod text_clipboard;
 mod text_letters;
+mod text_resize;
+mod text_wrap;
 mod theme;
 mod video;
 mod video_export;

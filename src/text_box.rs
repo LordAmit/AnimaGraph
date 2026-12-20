@@ -39,6 +39,19 @@ pub struct TextBox {
     /// Bend in degrees: positive arches up, negative hangs down, 360 is a
     /// full circle.
     pub arc: f32,
+    /// Width of the room for the text, as a fraction of the finished
+    /// picture's longest side: the words go onto as many lines as it takes
+    /// to fit. 0 leaves the box as wide as its text.
+    pub width: f32,
+}
+
+/// The letters of a box placed on a picture.
+struct Placed {
+    letters: Letters,
+    /// Top left of the letters.
+    origin: [f32; 2],
+    /// The box (x, y, width, height).
+    rect: [f32; 4],
 }
 
 impl Default for TextBox {
@@ -61,19 +74,43 @@ impl Default for TextBox {
             outline: 0.0,
             outline_color: [0, 0, 0],
             arc: 0.0,
+            width: 0.0,
         }
     }
 }
 
 impl TextBox {
-    /// The letters placed, the space around them, and the box (x, y, w, h)
-    /// on a picture whose longest side is `base`, the middle at `centre`.
-    fn layout(&self, font: &FontRef, base: f32, centre: [f32; 2]) -> (Letters, f32, [f32; 4]) {
+    /// The letters and the box on a picture whose longest side is `base`,
+    /// the middle of the box at `centre`.
+    fn layout(&self, font: &FontRef, base: f32, centre: [f32; 2]) -> Placed {
         let px = self.px(base);
-        let letters = Letters::place(font, px, &self.text, self.align, self.arc);
+        // With a set width the words are put on lines that fit it.
+        let room = self.width.max(0.0) * base;
+        let letters = if room > 0.0 {
+            let fitted = crate::text_wrap::wrap(&self.text, room, |s| crate::camera_info::width(font, px, s));
+            Letters::place(font, px, &fitted, self.align, self.arc)
+        } else {
+            Letters::place(font, px, &self.text, self.align, self.arc)
+        };
         let pad = if self.background { self.padding.max(0.0) * px } else { 0.0 };
-        let (w, h) = (letters.size[0] + 2.0 * pad, letters.size[1] + 2.0 * pad);
-        (letters, pad, [centre[0] - w / 2.0, centre[1] - h / 2.0, w, h])
+        // The box keeps its set width when the lines are shorter; the
+        // lines sit in it by the alignment.
+        let inner = letters.size[0].max(room);
+        let spare = inner - letters.size[0];
+        let dx = match self.align {
+            Align::Left => 0.0,
+            Align::Center => spare / 2.0,
+            Align::Right => spare,
+        };
+        let (w, h) = (inner + 2.0 * pad, letters.size[1] + 2.0 * pad);
+        let (x, y) = (centre[0] - w / 2.0, centre[1] - h / 2.0);
+        Placed { letters, origin: [x + pad + dx, y + pad], rect: [x, y, w, h] }
+    }
+
+    /// The space around the text inside the box, on each side, as a
+    /// fraction of the finished picture's longest side.
+    pub fn pad_fraction(&self) -> f32 {
+        if self.background { self.padding.max(0.0) * self.size } else { 0.0 }
     }
 
     /// Letter height in pixels.
@@ -88,7 +125,7 @@ impl TextBox {
         }
         let bytes = crate::fonts::font_bytes(&self.font)?;
         let font = FontRef::try_from_slice(&bytes).ok()?;
-        Some(self.layout(&font, ow.max(oh), centre).2)
+        Some(self.layout(&font, ow.max(oh), centre).rect)
     }
 
     /// Draw onto `out` with its middle at `centre` (pixels of `out`).
@@ -115,14 +152,14 @@ impl TextBox {
         }
         let Some(bytes) = crate::fonts::font_bytes(&self.font) else { return };
         let Ok(font) = FontRef::try_from_slice(&bytes) else { return };
-        let (letters, pad, [x, y, w, h]) = self.layout(&font, base, centre);
+        let Placed { letters, origin, rect: [x, y, w, h] } = self.layout(&font, base, centre);
         if self.background {
             let r = self.corners.clamp(0.0, 0.5) * w.min(h);
             fill_box(out, [x, y, w, h], r, self.fill, self.fill_opacity.clamp(0.0, 1.0));
         }
         let px = self.px(base);
         let line = self.outline.max(0.0) * px;
-        let mask = |shift: f32| letters.mask(&font, [x + pad + shift, y + pad + shift], line);
+        let mask = |shift: f32| letters.mask(&font, [origin[0] + shift, origin[1] + shift], line);
         let Some(fill) = mask(0.0) else { return };
         if self.shadow {
             // The shadow of the letters with their outline.
@@ -245,6 +282,40 @@ mod tests {
         // Half see-through black box.
         assert!(out.get_pixel(bx0 + 2, (by0 + by1) / 2)[3] > 100 && out.get_pixel(bx0 + 2, (by0 + by1) / 2)[3] < 160);
         assert!(TextBox { text: " ".into(), ..t }.rect(400.0, 300.0, [0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn a_set_width_puts_the_words_on_lines_that_fit() {
+        let t = TextBox { text: "one two three four five six seven eight".into(), size: 0.05, ..TextBox::default() };
+        let free = t.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        let narrow = TextBox { width: 0.3, ..t.clone() };
+        let r = narrow.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        // The box is as wide as asked (0.3 of 400), taller than one line,
+        // and still around its middle.
+        assert!((r[2] - 120.0).abs() < 0.01 && r[3] > free[3] * 2.5, "{r:?} {free:?}");
+        assert!((r[0] + r[2] / 2.0 - 200.0).abs() < 0.01 && (r[1] + r[3] / 2.0 - 200.0).abs() < 0.01);
+        let mut out = RgbaImage::new(400, 400);
+        narrow.draw(&mut out, [200.0, 200.0]);
+        let [x0, y0, x1, y1] = drawn(&out);
+        assert!(x0 as f32 >= r[0] - 1.0 && x1 as f32 <= r[0] + r[2] + 1.0 && y0 as f32 >= r[1] - 1.0 && y1 as f32 <= r[1] + r[3] + 1.0);
+        // Narrower still: more lines. Wider than the text: one line, and
+        // the box keeps the width asked for.
+        let tall = TextBox { width: 0.15, ..t.clone() }.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        assert!(tall[3] > r[3]);
+        let wide = TextBox { width: 0.9, ..t.clone() }.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        assert!((wide[2] - 360.0).abs() < 0.01 && (wide[3] - free[3]).abs() < 0.01);
+        // In a wide box the alignment moves the line: right ends at the
+        // box's right side, left starts at its left side.
+        let ink = |align| {
+            let mut out = RgbaImage::new(400, 400);
+            TextBox { width: 0.9, text: "one two".into(), align, ..t.clone() }.draw(&mut out, [200.0, 200.0]);
+            drawn(&out)
+        };
+        let (l, c, rt) = (ink(Align::Left), ink(Align::Center), ink(Align::Right));
+        assert!(l[0] < 30 && rt[2] > 370 && l[0] < c[0] && c[0] < rt[0], "{l:?} {c:?} {rt:?}");
+        // A frame's padding goes around the set width.
+        let framed = TextBox { width: 0.3, background: true, padding: 1.0, ..t }.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        assert!((framed[2] - 160.0).abs() < 0.01, "{framed:?}");
     }
 
     #[test]

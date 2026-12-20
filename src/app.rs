@@ -190,6 +190,8 @@ pub struct StudioApp {
     pub text_drag: Option<[f32; 2]>,
     /// The picked text box is being turned by its handle.
     pub text_turn: bool,
+    /// A side handle of the picked text box is being dragged (its width).
+    pub text_resize: Option<crate::text_resize::Resize>,
     /// Where the dragged text box would be without snapping to the centre
     /// lines, and the lines it is on now.
     pub text_free: Option<[f32; 2]>,
@@ -414,6 +416,7 @@ impl StudioApp {
             text_sel: None,
             text_drag: None,
             text_turn: false,
+            text_resize: None,
             text_free: None,
             copied_text: None,
             text_guides: Default::default(),

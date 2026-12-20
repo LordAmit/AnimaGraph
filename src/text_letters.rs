@@ -41,13 +41,22 @@ pub struct Mask {
 impl Letters {
     /// `arc` is how far the widest line bends, in degrees: positive arches
     /// up, negative hangs down, 360 is a full circle.
+    #[cfg(test)]
     pub fn place(font: &FontRef, px: f32, text: &str, align: Align, arc: f32) -> Self {
+        Self::place_spaced(font, px, text, align, arc, 1.0)
+    }
+
+    /// As `place`, with the lines `spacing` times as far apart as the font
+    /// puts them (1 is the font's own spacing).
+    pub fn place_spaced(font: &FontRef, px: f32, text: &str, align: Align, arc: f32, spacing: f32) -> Self {
         let scaled = font.as_scaled(PxScale::from(px));
-        let line_h = scaled.height() + scaled.line_gap();
+        let own_h = scaled.height() + scaled.line_gap();
+        let line_h = own_h * spacing;
         let lines: Vec<&str> = text.lines().collect();
         let widths: Vec<f32> = lines.iter().map(|l| crate::camera_info::width(font, px, l)).collect();
         let w = widths.iter().copied().fold(0.0, f32::max);
-        let h = line_h * lines.len() as f32;
+        // The last line takes the room the font gives a line.
+        let h = if lines.is_empty() { 0.0 } else { line_h * (lines.len() - 1) as f32 + own_h };
         let bent = arc.abs() >= 0.05 && w > 0.0;
         let up = arc > 0.0;
         // Radius of the arc through the middle of the text.

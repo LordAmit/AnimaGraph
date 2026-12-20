@@ -51,6 +51,11 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
             .on_hover_text("Bend the text along a curve: right arches it up, left hangs it down, 360° is a full circle.");
     });
     ui.horizontal(|ui| {
+        weight_row(ui, t);
+        row(ui, &mut t.line_spacing, d.line_spacing, |v| egui::Slider::new(v, 0.6..=2.5).text("Line spacing").two_digits())
+            .on_hover_text("How far apart the lines are: 1 is the font's own spacing, 1.5 is half a line more");
+    });
+    ui.horizontal(|ui| {
         row(ui, &mut t.outline, d.outline, |v| egui::Slider::new(v, 0.0..=0.3).text("Outline").percent())
             .on_hover_text("A line around each letter, in percent of the letter height");
         if t.outline > 0.0 {
@@ -120,6 +125,35 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui, width: f32) {
         app.caption.texts.remove(i);
         app.text_sel = None;
     }
+}
+
+/// The weight slider: over the font's own weight range, or from regular to
+/// the heaviest for a font that is drawn thicker. Untouched, it stands at
+/// the font's own weight.
+fn weight_row(ui: &mut egui::Ui, t: &mut TextBox) {
+    let range = crate::font_weight::range(&t.font);
+    let own = t.weight <= 0.0;
+    let mut shown = if own { range.own } else { t.weight.clamp(range.min, range.max) };
+    ui.horizontal(|ui| {
+        crate::slider::steady(ui);
+        let r = ui
+            .add(egui::Slider::new(&mut shown, range.min..=range.max).step_by(10.0).fixed_decimals(0).text("Weight"))
+            .on_hover_text(format!(
+                "How heavy the letters are: {} now. {}",
+                crate::font_weight::name(shown),
+                if range.variable {
+                    "This font has a weight range of its own."
+                } else {
+                    "This font has one weight, so heavier letters are drawn thicker."
+                }
+            ));
+        if r.changed() {
+            t.weight = shown;
+        }
+        if reset_icon(ui, own) || crate::slider::double_clicked(ui, &r) {
+            t.weight = 0.0;
+        }
+    });
 }
 
 /// A slider with a reset button after it.

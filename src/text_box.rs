@@ -43,6 +43,12 @@ pub struct TextBox {
     /// picture's longest side: the words go onto as many lines as it takes
     /// to fit. 0 leaves the box as wide as its text.
     pub width: f32,
+    /// How heavy the letters are (300 light, 400 regular, 700 bold; see
+    /// font_weight). 0 leaves the font as it is.
+    pub weight: f32,
+    /// How far apart the lines are, as a multiple of the font's own
+    /// spacing.
+    pub line_spacing: f32,
 }
 
 /// The letters of a box placed on a picture.
@@ -75,6 +81,8 @@ impl Default for TextBox {
             outline_color: [0, 0, 0],
             arc: 0.0,
             width: 0.0,
+            weight: 0.0,
+            line_spacing: 1.0,
         }
     }
 }
@@ -86,11 +94,12 @@ impl TextBox {
         let px = self.px(base);
         // With a set width the words are put on lines that fit it.
         let room = self.width.max(0.0) * base;
+        let spacing = self.line_spacing.clamp(0.3, 4.0);
         let letters = if room > 0.0 {
             let fitted = crate::text_wrap::wrap(&self.text, room, |s| crate::camera_info::width(font, px, s));
-            Letters::place(font, px, &fitted, self.align, self.arc)
+            Letters::place_spaced(font, px, &fitted, self.align, self.arc, spacing)
         } else {
-            Letters::place(font, px, &self.text, self.align, self.arc)
+            Letters::place_spaced(font, px, &self.text, self.align, self.arc, spacing)
         };
         let pad = if self.background { self.padding.max(0.0) * px } else { 0.0 };
         // The box keeps its set width when the lines are shorter; the
@@ -118,13 +127,22 @@ impl TextBox {
         (self.size * base).max(4.0)
     }
 
+    /// The font at this box's weight, and how much thicker its letters
+    /// still have to be drawn on every side, in letter heights (for a font
+    /// without a weight range of its own).
+    fn font_at_weight<'a>(&self, bytes: &'a [u8]) -> Option<(FontRef<'a>, f32)> {
+        let mut font = FontRef::try_from_slice(bytes).ok()?;
+        let thicker = crate::font_weight::apply(&mut font, self.weight);
+        Some((font, thicker))
+    }
+
     /// Where the box sits on `out` (x, y, width, height), `None` when empty.
     pub fn rect(&self, ow: f32, oh: f32, centre: [f32; 2]) -> Option<[f32; 4]> {
         if self.text.trim().is_empty() {
             return None;
         }
         let bytes = crate::fonts::font_bytes(&self.font)?;
-        let font = FontRef::try_from_slice(&bytes).ok()?;
+        let (font, _) = self.font_at_weight(&bytes)?;
         Some(self.layout(&font, ow.max(oh), centre).rect)
     }
 
@@ -151,7 +169,7 @@ impl TextBox {
             return;
         }
         let Some(bytes) = crate::fonts::font_bytes(&self.font) else { return };
-        let Ok(font) = FontRef::try_from_slice(&bytes) else { return };
+        let Some((font, thicker)) = self.font_at_weight(&bytes) else { return };
         let Placed { letters, origin, rect: [x, y, w, h] } = self.layout(&font, base, centre);
         if self.background {
             let r = self.corners.clamp(0.0, 0.5) * w.min(h);
@@ -159,7 +177,12 @@ impl TextBox {
         }
         let px = self.px(base);
         let line = self.outline.max(0.0) * px;
-        let mask = |shift: f32| letters.mask(&font, [origin[0] + shift, origin[1] + shift], line);
+        // Heavier letters for a font that has no heavier cut of its own.
+        let bold = thicker * px;
+        let mask = |shift: f32| {
+            let m = letters.mask(&font, [origin[0] + shift, origin[1] + shift], line + bold)?;
+            Some(if bold > 0.0 { m.grown(bold) } else { m })
+        };
         let Some(fill) = mask(0.0) else { return };
         if self.shadow {
             // The shadow of the letters with their outline.
@@ -316,6 +339,36 @@ mod tests {
         // A frame's padding goes around the set width.
         let framed = TextBox { width: 0.3, background: true, padding: 1.0, ..t }.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
         assert!((framed[2] - 160.0).abs() < 0.01, "{framed:?}");
+    }
+
+    #[test]
+    fn line_spacing_moves_the_lines_apart_and_weight_thickens_the_letters() {
+        let t = TextBox { text: "one\ntwo\nthree".into(), size: 0.05, ..TextBox::default() };
+        let own = t.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        let wide = TextBox { line_spacing: 1.5, ..t.clone() }.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        let tight = TextBox { line_spacing: 0.8, ..t.clone() }.rect(400.0, 400.0, [200.0, 200.0]).unwrap();
+        // Three lines: two gaps between them change, the last line keeps its room.
+        let line = own[3] / 3.0;
+        assert!((wide[3] - (own[3] + 2.0 * 0.5 * line)).abs() < 0.01, "{own:?} {wide:?}");
+        assert!((tight[3] - (own[3] - 2.0 * 0.2 * line)).abs() < 0.01, "{own:?} {tight:?}");
+        assert!((wide[2] - own[2]).abs() < 0.01);
+        // One line: spacing changes nothing.
+        let one = TextBox { text: "one".into(), ..t.clone() };
+        assert_eq!(one.rect(400.0, 400.0, [200.0, 200.0]), TextBox { line_spacing: 2.0, ..one }.rect(400.0, 400.0, [200.0, 200.0]));
+        // Bold on the built-in font (no weight range of its own): more
+        // ink, on the same place.
+        let ink = |t: &TextBox| {
+            let mut out = RgbaImage::new(400, 400);
+            t.draw(&mut out, [200.0, 200.0]);
+            (out.pixels().map(|p| p[3] as u64).sum::<u64>(), drawn(&out))
+        };
+        let (plain, at) = ink(&t);
+        let (bold, bold_at) = ink(&TextBox { weight: 700.0, ..t.clone() });
+        assert!(bold as f32 > plain as f32 * 1.2, "{plain} {bold}");
+        assert!(at[0] - bold_at[0] <= 2 && bold_at[2] - at[2] <= 2, "{at:?} {bold_at:?}");
+        // Regular and lighter leave it as it is.
+        assert_eq!(ink(&TextBox { weight: 400.0, ..t.clone() }).0, plain);
+        assert_eq!(ink(&TextBox { weight: 200.0, ..t }).0, plain);
     }
 
     #[test]

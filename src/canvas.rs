@@ -320,15 +320,6 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
     // ----- Interaction -----
     let middle_drag = response.dragged_by(egui::PointerButton::Middle);
     let space_held = ui.input(|i| i.key_down(egui::Key::Space));
-    // A drag starting off the picture (a little room left for the crop
-    // grips on its edge) moves the view with any tool.
-    if response.drag_started() {
-        app.pan_outside = response.interact_pointer_pos().is_some_and(|p| !out_rect.expand(14.0).contains(p));
-    }
-    let pan_outside = app.pan_outside && response.dragged();
-    if response.drag_stopped() {
-        app.pan_outside = false;
-    }
     if let Some(target) = app.picking {
         // Eyedropper: show the color under the pointer, click to use it.
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) || response.secondary_clicked() {
@@ -362,7 +353,7 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
                 }
             }
         }
-    } else if app.tool == Tool::Hand || middle_drag || pan_outside || (space_held && response.dragged()) {
+    } else if app.tool == Tool::Hand || middle_drag || (space_held && response.dragged()) {
         if response.dragged() {
             app.pan += response.drag_delta();
         }
@@ -457,13 +448,13 @@ pub fn canvas(app: &mut StudioApp, ui: &mut egui::Ui) {
             egui::CursorIcon::Grab
         });
     }
-    // Off the picture a drag moves the view with any tool, so show the hand.
+    // The middle button and the space bar move the view with any tool, so
+    // show the hand for them.
     if app.picking.is_none() {
-        let panning = pan_outside || middle_drag || (space_held && response.dragged());
-        let off_picture = !response.dragged() && response.hover_pos().is_some_and(|p| !out_rect.expand(14.0).contains(p));
+        let panning = middle_drag || (space_held && response.dragged());
         if panning {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if off_picture || (space_held && response.hovered()) {
+        } else if space_held && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
     }

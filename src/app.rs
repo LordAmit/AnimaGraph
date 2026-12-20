@@ -233,8 +233,6 @@ pub struct StudioApp {
     pub show_hints: bool,
     pub zoom: f32,
     pub pan: egui::Vec2,
-    /// A drag that started outside the picture: it moves the view, whatever the tool.
-    pub pan_outside: bool,
     pub stroke_last: Option<[f32; 2]>,
     pub arrow_start: Option<[f32; 2]>,
     pub rect_start: Option<[f32; 2]>,
@@ -446,7 +444,6 @@ impl StudioApp {
             show_hints: true,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
-            pan_outside: false,
             stroke_last: None,
             arrow_start: None,
             rect_start: None,
